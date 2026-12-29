@@ -1,5 +1,3 @@
-/* global sampleRate */
-
 /**
  * Gate between the captured tab audio and the speakers (see src/utils/tabAudioGate.ts).
  *

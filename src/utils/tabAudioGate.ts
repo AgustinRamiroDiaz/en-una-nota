@@ -20,7 +20,8 @@ type PipWindow = Window & typeof globalThis;
 
 declare global {
   interface Window {
-    documentPictureInPicture?: {
+    documentPictureInPicture?: EventTarget & {
+      readonly window: PipWindow | null;
       requestWindow(options: { width: number; height: number }): Promise<PipWindow>;
     };
   }
@@ -44,7 +45,9 @@ export interface TabAudioGate {
 export function isTabAudioGateSupported(): boolean {
   return (
     !!window.documentPictureInPicture &&
-    !!navigator.mediaDevices?.getDisplayMedia &&
+    // Missing on insecure origins and on phones, whatever the types say.
+    'mediaDevices' in navigator &&
+    'getDisplayMedia' in navigator.mediaDevices &&
     'suppressLocalAudioPlayback' in navigator.mediaDevices.getSupportedConstraints()
   );
 }
@@ -80,6 +83,9 @@ async function hearsTab(context: AudioContext, source: AudioNode): Promise<boole
 }
 
 export async function openTabAudioGate(message: string, onClosed: () => void): Promise<TabAudioGate> {
+  const pictureInPicture = window.documentPictureInPicture;
+  if (!pictureInPicture) throw new Error('Picture-in-Picture windows are not supported');
+
   const capture = navigator.mediaDevices.getDisplayMedia({
     video: true, // audio-only capture is not allowed
     audio: {
@@ -92,7 +98,7 @@ export async function openTabAudioGate(message: string, onClosed: () => void): P
     preferCurrentTab: true,
     selfBrowserSurface: 'include',
   } as DisplayMediaStreamOptions);
-  const pipRequest = window.documentPictureInPicture!.requestWindow({ width: 240, height: 52 }).then((pip) => {
+  const pipRequest = pictureInPicture.requestWindow({ width: 240, height: 52 }).then((pip) => {
     pip.document.body.textContent = message;
     pip.document.body.style.cssText = 'margin:0;padding:8px;font:700 12px/1.5 sans-serif;background:#ffd93d;color:#111';
     return pip;
@@ -100,7 +106,7 @@ export async function openTabAudioGate(message: string, onClosed: () => void): P
 
   const [streamResult, pipResult] = await Promise.allSettled([capture, pipRequest]);
   const release = () => {
-    if (streamResult.status === 'fulfilled') streamResult.value.getTracks().forEach((track) => track.stop());
+    if (streamResult.status === 'fulfilled') streamResult.value.getTracks().forEach((track) => { track.stop(); });
     if (pipResult.status === 'fulfilled') pipResult.value.close();
   };
 
@@ -108,13 +114,16 @@ export async function openTabAudioGate(message: string, onClosed: () => void): P
     if (streamResult.status === 'rejected') throw streamResult.reason;
     if (pipResult.status === 'rejected') throw pipResult.reason;
     const pip = pipResult.value;
-    const [audioTrack] = streamResult.value.getAudioTracks();
+    const audioTrack = streamResult.value.getAudioTracks().at(0);
     if (!audioTrack) throw new Error('The tab was shared without its audio');
-    streamResult.value.getVideoTracks().forEach((track) => track.stop());
-    if (pip.closed) throw new DOMException('The sound window was closed', 'NotAllowedError');
+    streamResult.value.getVideoTracks().forEach((track) => { track.stop(); });
+    const assertPipOpen = () => {
+      if (pip.closed) throw new DOMException('The sound window was closed', 'NotAllowedError');
+    };
+    assertPipOpen();
 
     const context = new pip.AudioContext({ latencyHint: 'interactive' });
-    await context.audioWorklet.addModule(new URL(`${process.env.PUBLIC_URL}/snippet-gate.js`, window.location.href).href);
+    await context.audioWorklet.addModule(new URL(`${process.env.PUBLIC_URL ?? ''}/snippet-gate.js`, window.location.href).href);
     const node = new pip.AudioWorkletNode(context, 'snippet-gate', { outputChannelCount: [2] });
     const source = context.createMediaStreamSource(new pip.MediaStream([audioTrack]));
     // Connected from the start: Chrome replays what an unconnected source buffered.
@@ -122,7 +131,7 @@ export async function openTabAudioGate(message: string, onClosed: () => void): P
     source.connect(node).connect(context.destination);
     await context.resume();
     if (!(await hearsTab(context, source))) throw new Error('The tab capture is silent');
-    if (pip.closed) throw new DOMException('The sound window was closed', 'NotAllowedError');
+    assertPipOpen();
     node.port.postMessage({ mode: 'open', frames: 0, id: 0 });
 
     let id = 0;
@@ -139,7 +148,7 @@ export async function openTabAudioGate(message: string, onClosed: () => void): P
       node.port.postMessage({ mode, frames, id });
     };
 
-    node.port.onmessage = ({ data }) => {
+    node.port.onmessage = ({ data }: MessageEvent<{ type: 'drained' | 'ended'; id: number }>) => {
       if (data.id !== id) return;
       if (data.type === 'drained') {
         settleArm?.(true);
@@ -165,8 +174,8 @@ export async function openTabAudioGate(message: string, onClosed: () => void): P
     audioTrack.addEventListener('ended', close);
 
     return {
-      open: () => setMode('open'),
-      shut: () => setMode('shut'),
+      open: () => { setMode('open'); },
+      shut: () => { setMode('shut'); },
       arm: (durationMs, onEnd) => {
         setMode('draining', Math.round((durationMs / 1000) * context.sampleRate));
         endSnippet = onEnd;

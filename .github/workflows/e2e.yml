@@ -24,6 +24,9 @@ jobs:
           cache: true
           require-lockfile: true
 
+      - name: Lint
+        run: pnpm lint
+
       - name: Install Playwright browser
         run: pnpm exec playwright install --with-deps chromium
 

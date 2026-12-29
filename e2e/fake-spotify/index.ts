@@ -84,8 +84,8 @@ export async function setupFakeSpotify(page: Page, options: FakeSpotifyOptions =
   const toDevice = (name: string, body: unknown) => {
     setTimeout(() => {
       page
-        .evaluate(([n, b]) => (window as any).__fakeSpotify.remote(n, b), [name, body] as const)
-        .catch(() => {});
+        .evaluate(([n, b]) => { window.__fakeSpotify.remote(n, b); }, [name, body] as const)
+        .catch(() => undefined); // the page may be gone by now
     }, pick(deviceMs));
   };
 
@@ -103,7 +103,7 @@ export async function setupFakeSpotify(page: Page, options: FakeSpotifyOptions =
       return route.fulfill({ status: failStatus, headers, json: { error: { status: failStatus } } });
     }
 
-    const body = request.postData() ? request.postDataJSON() : {};
+    const body: unknown = request.postData() ? request.postDataJSON() : {};
     switch (pathname) {
       case '/v1/me':
         return route.fulfill({ headers: CORS, json: { id: 'e2e', display_name: 'E2E User', images: [] } });
@@ -123,16 +123,16 @@ export async function setupFakeSpotify(page: Page, options: FakeSpotifyOptions =
   });
 
   return {
-    audible: (): Promise<AudibleStretch[]> => page.evaluate(() => (window as any).__fakeSpotify.audible),
-    isPlaying: (): Promise<boolean> => page.evaluate(() => (window as any).__fakeSpotify.audio !== null),
-    trackIndex: (): Promise<number> => page.evaluate(() => (window as any).__fakeSpotify.index),
+    audible: (): Promise<AudibleStretch[]> => page.evaluate(() => window.__fakeSpotify.audible),
+    isPlaying: (): Promise<boolean> => page.evaluate(() => window.__fakeSpotify.audio !== null),
+    trackIndex: (): Promise<number> => page.evaluate(() => window.__fakeSpotify.index),
     pauseCount: (): Promise<number> =>
-      page.evaluate(() => (window as any).__fakeSpotify.commands.filter((c: { name: string }) => c.name === 'pause').length),
+      page.evaluate(() => window.__fakeSpotify.commands.filter((c) => c.name === 'pause').length),
 
     /** Waits until `count` audible stretches have ended. */
     async waitForStretches(count: number, timeout = 15_000): Promise<AudibleStretch[]> {
       await expect
-        .poll(() => page.evaluate(() => (window as any).__fakeSpotify.audible.length), { timeout })
+        .poll(() => page.evaluate(() => window.__fakeSpotify.audible.length), { timeout })
         .toBeGreaterThanOrEqual(count);
       return this.audible();
     },

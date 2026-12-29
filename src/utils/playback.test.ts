@@ -6,7 +6,7 @@ const flush = async () => {
   for (let i = 0; i < 50; i++) await Promise.resolve();
 };
 
-const prepare = async () => {};
+const prepare = () => Promise.resolve();
 
 function setup() {
   const log: string[] = [];
@@ -27,15 +27,15 @@ const state = (paused: boolean) =>
 
 beforeEach(() => {
   jest.useFakeTimers();
-  jest.spyOn(console, 'error').mockImplementation(() => {});
-  jest.spyOn(console, 'debug').mockImplementation(() => {});
+  jest.spyOn(console, 'error').mockImplementation();
+  jest.spyOn(console, 'debug').mockImplementation();
 });
 
 afterEach(() => jest.useRealTimers());
 
 it('sends commands one at a time, in the order they were pressed', async () => {
   const { log, finish, playback } = setup();
-  playback.next(1000);
+  void playback.next(1000);
   playback.toggle();
   await flush();
   expect(log).toEqual(['next']);
@@ -61,7 +61,7 @@ it('follows Spotify only when a mismatch outlasts the settling delay', async () 
 
 it('ends a snippet that was paused from elsewhere', async () => {
   const { finish, player, onPhase, playback } = setup();
-  playback.next(5000);
+  void playback.next(5000);
   await flush();
   finish.next();
   await flush();
@@ -87,8 +87,8 @@ it('opens the gate for a song resumed from elsewhere', async () => {
 
 it('uses the timer when the gate closes while arming', async () => {
   const { log, setGate, playback } = setup();
-  setGate({ open: jest.fn(), shut: jest.fn(), close: jest.fn(), arm: async () => { setGate(null); return false; } });
-  playback.next(1000);
+  setGate({ open: jest.fn(), shut: jest.fn(), close: jest.fn(), arm: () => { setGate(null); return Promise.resolve(false); } });
+  void playback.next(1000);
   await flush();
   expect(log).toEqual(['next']);
   jest.advanceTimersByTime(11000); // the timer's deadline
@@ -97,8 +97,8 @@ it('uses the timer when the gate closes while arming', async () => {
 
 it('holds a pause until a slow playlist has started', async () => {
   const { log, playback } = setup();
-  let started = () => {};
-  playback.playRemote(1000, prepare, () => new Promise((resolve) => { started = resolve; }));
+  let started: () => void = jest.fn();
+  void playback.playRemote(1000, prepare, () => new Promise((resolve) => { started = resolve; }));
   await flush();
   playback.toggle();
   jest.advanceTimersByTime(9000);
@@ -114,7 +114,7 @@ it('holds a pause until a slow playlist has started', async () => {
 
 it('goes back to idle when a playlist fails to start', async () => {
   const { onPhase, playback } = setup();
-  playback.playRemote(1000, prepare, () => Promise.reject(new Error('404')));
+  void playback.playRemote(1000, prepare, () => Promise.reject(new Error('404')));
   await flush();
   expect(onPhase.mock.calls).toEqual([['snippet'], ['idle']]);
 });
@@ -122,8 +122,8 @@ it('goes back to idle when a playlist fails to start', async () => {
 it('sends only the last of several queued seeks, and starts a replaced snippet', async () => {
   const { log, finish, player, playback } = setup();
   const seek = jest.spyOn(player, 'seek');
-  playback.replay(1000);
-  [10, 20, 30].forEach((ms) => playback.seek(ms));
+  void playback.replay(1000);
+  [10, 20, 30].forEach((ms) => { playback.seek(ms); });
   await flush();
   expect(seek.mock.calls).toEqual([[30]]);
   finish.seek();
@@ -144,10 +144,10 @@ it('moves on when Spotify never answers a command', async () => {
 
 it('starts a playlist even if next is pressed while it is being prepared', async () => {
   const { log, playback } = setup();
-  let prepared = () => {};
-  playback.playRemote(1000, () => new Promise((resolve) => { prepared = resolve; }), async () => { log.push('playlist'); });
+  let prepared: () => void = jest.fn();
+  void playback.playRemote(1000, () => new Promise((resolve) => { prepared = resolve; }), () => { log.push('playlist'); return Promise.resolve(); });
   await flush();
-  playback.next(1000);
+  void playback.next(1000);
   prepared();
   await flush();
   playback.onState(state(false));
@@ -157,10 +157,10 @@ it('starts a playlist even if next is pressed while it is being prepared', async
 
 it('drops a playlist replaced by another one', async () => {
   const { log, playback } = setup();
-  let prepared = () => {};
-  playback.playRemote(1000, () => new Promise((resolve) => { prepared = resolve; }), async () => { log.push('first'); });
+  let prepared: () => void = jest.fn();
+  void playback.playRemote(1000, () => new Promise((resolve) => { prepared = resolve; }), () => { log.push('first'); return Promise.resolve(); });
   await flush();
-  playback.playRemote(1000, prepare, async () => { log.push('second'); });
+  void playback.playRemote(1000, prepare, () => { log.push('second'); return Promise.resolve(); });
   prepared();
   await flush();
   expect(log).toEqual(['second']);
@@ -168,7 +168,7 @@ it('drops a playlist replaced by another one', async () => {
 
 it('does not take a late state of the previous song for the start of a playlist', async () => {
   const { log, playback } = setup();
-  playback.playRemote(1000, prepare, async () => {});
+  void playback.playRemote(1000, prepare, () => Promise.resolve());
   await flush();
   playback.toggle();
   playback.onState({ ...state(false), timestamp: Date.now() - 100 });
@@ -182,9 +182,9 @@ it('does not take a late state of the previous song for the start of a playlist'
 it('pauses again, with the gate shut, when the pause after a snippet was lost', async () => {
   const { log, finish, player, setGate, onPhase, playback } = setup();
   const open = jest.fn();
-  let end = () => {};
-  setGate({ open, shut: jest.fn(), close: jest.fn(), arm: async (_, onEnd) => { end = onEnd; return true; } });
-  playback.next(500);
+  let end: () => void = jest.fn();
+  setGate({ open, shut: jest.fn(), close: jest.fn(), arm: (_, onEnd) => { end = onEnd; return Promise.resolve(true); } });
+  void playback.next(500);
   await flush();
   finish.next();
   await flush();

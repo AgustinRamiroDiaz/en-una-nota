@@ -4,7 +4,7 @@
 
 declare global {
   interface Window {
-    Spotify: {
+    Spotify?: {
       Player: new (options: SpotifyPlayerOptions) => SpotifyPlayer;
     };
     onSpotifyWebPlaybackSDKReady: () => void;
@@ -15,6 +15,16 @@ interface SpotifyPlayerOptions {
   name: string;
   getOAuthToken: (callback: (token: string) => void) => void;
   volume?: number;
+}
+
+interface SpotifyPlayerEvents {
+  ready: { device_id: string };
+  not_ready: { device_id: string };
+  player_state_changed: SpotifyPlayerState | null;
+  initialization_error: { message: string };
+  authentication_error: { message: string };
+  account_error: { message: string };
+  playback_error: { message: string };
 }
 
 interface SpotifyPlayer {
@@ -28,13 +38,7 @@ interface SpotifyPlayer {
   pause(): Promise<void>;
   getCurrentState(): Promise<SpotifyPlayerState | null>;
   setVolume(volume: number): Promise<void>;
-  addListener(event: 'ready', callback: (state: { device_id: string }) => void): void;
-  addListener(event: 'not_ready', callback: (state: { device_id: string }) => void): void;
-  addListener(event: 'player_state_changed', callback: (state: SpotifyPlayerState | null) => void): void;
-  addListener(event: 'initialization_error', callback: (error: { message: string }) => void): void;
-  addListener(event: 'authentication_error', callback: (error: { message: string }) => void): void;
-  addListener(event: 'account_error', callback: (error: { message: string }) => void): void;
-  addListener(event: 'playback_error', callback: (error: { message: string }) => void): void;
+  addListener<E extends keyof SpotifyPlayerEvents>(event: E, callback: (payload: SpotifyPlayerEvents[E]) => void): void;
 }
 
 interface SpotifyPlayerState {
@@ -47,7 +51,7 @@ interface SpotifyPlayerState {
   loading?: boolean;
   playback_id?: string;
   track_window: {
-    current_track: SpotifyTrackInfo;
+    current_track: SpotifyTrackInfo | null;
     previous_tracks: SpotifyTrackInfo[];
     next_tracks: SpotifyTrackInfo[];
   };
@@ -66,9 +70,9 @@ interface SpotifyTrackInfo {
 
 interface SpotifyUserProfile {
   id: string;
-  display_name: string;
+  display_name: string | null;
   email: string;
-  images: { url: string }[];
+  images?: { url: string }[];
 }
 
 interface PlaylistSearchResult {
