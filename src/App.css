@@ -741,8 +741,11 @@
     row-gap: 32px;
   }
 
+  .dashboard:has(.exact-timing) { grid-template-rows: auto auto 1fr; }
+
   .topbar,
   .status-card,
+  .exact-timing,
   .empty-card { grid-column: 1 / -1; }
 
   .empty-card {
