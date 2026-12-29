@@ -54,7 +54,8 @@ interface SpotifyPlayerState {
 }
 
 interface SpotifyTrackInfo {
-  id: string;
+  id: string | null;
+  uri: string;
   name: string;
   artists: { name: string }[];
   album: {

@@ -3,6 +3,8 @@
  * Handles OAuth authentication and API requests
  */
 
+import type { PlaylistSearchResult, SpotifyUserProfile } from '../types/spotify.d';
+
 const SPOTIFY_AUTH_ENDPOINT = 'https://accounts.spotify.com/authorize';
 const SPOTIFY_TOKEN_ENDPOINT = 'https://accounts.spotify.com/api/token';
 const SPOTIFY_API_BASE = 'https://api.spotify.com/v1';
@@ -16,20 +18,6 @@ export interface TokenResponse {
   expires_in: number;
   refresh_token?: string;
   scope: string;
-}
-
-export interface SpotifyTrack {
-  id: string;
-  name: string;
-  artists: { name: string }[];
-  album: {
-    name: string;
-    images: { url: string }[];
-  };
-}
-
-export interface TopTracksResponse {
-  items: SpotifyTrack[];
 }
 
 /**
@@ -81,29 +69,85 @@ export async function exchangeCodeForToken(code: string, codeVerifier: string): 
   return await response.json();
 }
 
-/**
- * Fetches the user's top tracks from Spotify
- * @param accessToken - The Spotify access token
- * @param limit - Number of tracks to fetch (default: 5)
- * @returns Response containing items array of track objects
- */
-export async function getTopTracks(accessToken: string, limit: number = 5): Promise<TopTracksResponse> {
-  const response = await fetch(
-    `${SPOTIFY_API_BASE}/me/top/tracks?limit=${limit}&time_range=short_term`,
-    {
-      headers: {
-        'Authorization': `Bearer ${accessToken}`,
-      },
-    }
-  );
+const PLAYER_REQUEST_RETRIES = 2;
+const RETRY_FALLBACK_MS = 1000;
+const RETRY_MAX_MS = 5000;
+// Covers every retry of the play request. Shorter than the snippet deadline, so a
+// late start can't play with nothing left to stop it.
+const PLAY_REQUEST_TIMEOUT_MS = 9000;
 
-  if (!response.ok) {
-    if (response.status === 401) {
-      throw new Error('Access token expired or invalid');
-    }
-    throw new Error('Failed to fetch top tracks');
+// The player endpoints answer 429 when rate limited and transient 5xx when the
+// device is briefly unreachable. Retry-After is only readable if Spotify exposes
+// it over CORS, hence the fallback delay.
+async function fetchWithRetry(url: string, init: RequestInit, retries = PLAYER_REQUEST_RETRIES): Promise<Response> {
+  const response = await fetch(url, init);
+  if (retries === 0 || (response.status !== 429 && response.status < 500)) {
+    return response;
   }
-
-  return await response.json();
+  const retryAfterSeconds = Number(response.headers.get('Retry-After'));
+  const delayMs = retryAfterSeconds > 0 ? Math.min(retryAfterSeconds * 1000, RETRY_MAX_MS) : RETRY_FALLBACK_MS;
+  await new Promise(resolve => setTimeout(resolve, delayMs));
+  return fetchWithRetry(url, init, retries - 1);
 }
 
+function apiRequest(accessToken: string, path: string, init: RequestInit = {}): Promise<Response> {
+  return fetchWithRetry(`${SPOTIFY_API_BASE}${path}`, {
+    ...init,
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+  });
+}
+
+export async function getUserProfile(accessToken: string): Promise<SpotifyUserProfile> {
+  const response = await apiRequest(accessToken, '/me');
+  if (!response.ok) throw new Error(`Profile request failed: ${response.status}`);
+  return response.json();
+}
+
+interface PlaylistItem {
+  uri: string;
+  id: string;
+  name: string;
+  owner?: { display_name?: string };
+  images?: { url: string }[];
+  tracks?: { total: number };
+}
+
+export async function searchPlaylists(accessToken: string, query: string): Promise<PlaylistSearchResult[]> {
+  const response = await apiRequest(accessToken, `/search?q=${encodeURIComponent(query)}&type=playlist&limit=10`);
+  if (!response.ok) throw new Error(`Search failed: ${response.status}`);
+
+  const data: { playlists: { items: (PlaylistItem | null)[] } } = await response.json();
+  return data.playlists.items
+    .filter((playlist): playlist is PlaylistItem => playlist !== null)
+    .map((playlist) => ({
+      uri: playlist.uri,
+      id: playlist.id,
+      name: playlist.name,
+      owner: playlist.owner?.display_name || 'Unknown',
+      image: playlist.images?.[0]?.url || '',
+      trackCount: playlist.tracks?.total || 0,
+    }));
+}
+
+/** Makes `deviceId` the active device. Can fail when nothing was playing before. */
+export async function transferPlayback(accessToken: string, deviceId: string): Promise<void> {
+  const response = await apiRequest(accessToken, '/me/player', {
+    method: 'PUT',
+    body: JSON.stringify({ device_ids: [deviceId], play: false }),
+  });
+  if (!response.ok) throw new Error(`Transfer request failed: ${response.status}`);
+}
+
+export async function enableShuffle(accessToken: string, deviceId: string): Promise<void> {
+  const response = await apiRequest(accessToken, `/me/player/shuffle?state=true&device_id=${deviceId}`, { method: 'PUT' });
+  if (!response.ok) throw new Error(`Shuffle request failed: ${response.status}`);
+}
+
+export async function startPlaylist(accessToken: string, deviceId: string, playlistUri: string): Promise<void> {
+  const response = await apiRequest(accessToken, `/me/player/play?device_id=${deviceId}`, {
+    method: 'PUT',
+    body: JSON.stringify({ context_uri: playlistUri }),
+    signal: AbortSignal.timeout(PLAY_REQUEST_TIMEOUT_MS),
+  });
+  if (!response.ok) throw new Error(`Play request failed: ${response.status}`);
+}

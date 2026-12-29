@@ -74,8 +74,11 @@ const exactTiming = (page: Page) => page.getByRole('button', { name: 'Exact timi
 
 async function enable(page: Page) {
   await page.goto('/');
-  await exactTiming(page).click();
-  await expect(exactTiming(page)).toHaveAttribute('aria-pressed', 'true');
+  // Chromium's capture is silent about once in 100 runs; the app then asks to retry.
+  await expect(async () => {
+    await exactTiming(page).click();
+    await expect(exactTiming(page)).toHaveAttribute('aria-pressed', 'true', { timeout: 5000 });
+  }).toPass();
 }
 
 function expectHeard(heard: Heard, ms: number, track: number) {
@@ -184,6 +187,26 @@ test('closing the sound window while a snippet is starting still stops the song'
   expect(stretches[1].ms).toBeLessThan(1200);
   await page.waitForTimeout(1000);
   expect(await fake.isPlaying()).toBe(false);
+});
+
+test('a capture that starts silent is reported and can be retried', async ({ page }) => {
+  await page.addInitScript(() => {
+    const getDisplayMedia = navigator.mediaDevices.getDisplayMedia.bind(navigator.mediaDevices);
+    let first = true;
+    navigator.mediaDevices.getDisplayMedia = async (options) => {
+      const stream = await getDisplayMedia(options);
+      if (first) stream.getAudioTracks()[0].enabled = false; // delivers silence
+      first = false;
+      return stream;
+    };
+  });
+  await setupFakeSpotify(page);
+  await page.goto('/');
+
+  await exactTiming(page).click();
+  await expect(page.getByRole('alert')).toContainText("Couldn't get this tab's sound");
+  await expect(exactTiming(page)).toHaveAttribute('aria-pressed', 'false');
+  await enable(page);
 });
 
 test('a capture that stays silent is given up on, and the song paused', async ({ page }) => {

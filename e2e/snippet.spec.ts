@@ -204,3 +204,32 @@ test('the search closes as soon as a playlist is picked', async ({ page }) => {
   expect(await fake.isPlaying()).toBe(false);
   await fake.waitForStretches(1);
 });
+
+test('a slow search does not replace newer results or fill a cleared search', async ({ page }) => {
+  await setupFakeSpotify(page);
+  await page.route('https://api.spotify.com/v1/search**', async (route) => {
+    const query = new URL(route.request().url()).searchParams.get('q')!;
+    if (query === 'slow') await new Promise((resolve) => setTimeout(resolve, 1500));
+    await route.fulfill({
+      headers: { 'Access-Control-Allow-Origin': '*' },
+      json: { playlists: { items: [{ id: query, uri: `spotify:playlist:${query}`, name: `${query} songs` }] } },
+    });
+  });
+  await page.goto('/');
+  await page.getByLabel('Search Playlist').click();
+  const input = page.locator('.search-modal input');
+  const results = page.locator('.search-results');
+
+  await input.fill('slow');
+  await page.waitForRequest(/q=slow/);
+  await input.fill('fast');
+  await expect(results).toContainText('fast songs');
+  await page.waitForTimeout(1700);
+  await expect(results).toContainText('fast songs');
+
+  await input.fill('slow');
+  await page.waitForRequest(/q=slow/);
+  await input.fill('');
+  await page.waitForTimeout(1700);
+  await expect(page.getByText('slow songs')).toHaveCount(0);
+});

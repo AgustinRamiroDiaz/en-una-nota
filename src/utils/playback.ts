@@ -17,7 +17,7 @@ import type { SpotifyPlayer, SpotifyPlayerState } from '../types/spotify.d';
  */
 export type PlaybackPhase = 'idle' | 'snippet' | 'free';
 
-export type PlaybackEvent =
+type PlaybackEvent =
   | 'snippetRequested'
   | 'snippetEnded'
   | 'play'
@@ -33,7 +33,7 @@ const TRANSITIONS: Record<PlaybackPhase, Partial<Record<PlaybackEvent, PlaybackP
   free: { snippetRequested: 'snippet', pause: 'idle', observedPaused: 'idle' },
 };
 
-export function nextPhase(phase: PlaybackPhase, event: PlaybackEvent): PlaybackPhase {
+function nextPhase(phase: PlaybackPhase, event: PlaybackEvent): PlaybackPhase {
   return TRANSITIONS[phase][event] ?? phase;
 }
 
@@ -55,8 +55,11 @@ export class PlaybackController {
   private pending = 0;
   private commandCount = 0;
   private snippetStarted = false;
+  // Whether Spotify has reported the pause that made the phase idle.
+  private pauseConfirmed = true;
+  private lastRemote = 0;
   private checkTimer: ReturnType<typeof setTimeout> | undefined;
-  private onPlaying: (() => void) | null = null;
+  private onPlaying: ((state: SpotifyPlayerState) => void) | null = null;
   private stopper = { pause: () => this.endSnippet() };
 
   /** `getGate` returns the gate that cuts snippets, or null to use the timer. */
@@ -70,7 +73,7 @@ export class PlaybackController {
     this.trackId = state.track_window.current_track?.id ?? null;
     this.timer.onState(this.stopper, state);
     if (!state.paused) {
-      this.onPlaying?.();
+      this.onPlaying?.(state);
       if (this.phase === 'snippet' && this.pending === 0 && !state.loading) this.snippetStarted = true;
     }
     if (state.paused !== (this.phase === 'idle')) this.scheduleCheck();
@@ -104,6 +107,7 @@ export class PlaybackController {
   next(durationMs: number): Promise<void> {
     const isCurrent = this.requestSnippet();
     return this.enqueue(async () => {
+      if (this.getGate()) await this.pauseSong();
       await this.armSnippet(durationMs, this.trackId, isCurrent);
       // Runs even when replaced: pressing next twice skips two songs.
       await this.send(this.player.nextTrack());
@@ -113,6 +117,7 @@ export class PlaybackController {
   replay(durationMs: number): Promise<void> {
     const isCurrent = this.requestSnippet();
     return this.enqueue(async () => {
+      if (this.getGate()) await this.pauseSong();
       await this.armSnippet(durationMs, null, isCurrent);
       if (!isCurrent()) return;
       await this.send(this.player.seek(0));
@@ -120,17 +125,32 @@ export class PlaybackController {
     });
   }
 
-  /** Plays a snippet of what `start` makes the device play through the Web API. */
-  playRemote(durationMs: number, start: () => Promise<void>): Promise<void> {
+  /**
+   * Plays a snippet of what `start` makes the device play through the Web API.
+   * `prepare` runs first and may be slow. Only another `playRemote` replaces the
+   * start: other actions apply to what it plays.
+   */
+  playRemote(durationMs: number, prepare: () => Promise<void>, start: () => Promise<void>): Promise<void> {
     const isCurrent = this.requestSnippet();
+    const remote = ++this.lastRemote;
     return this.enqueue(async () => {
-      await this.armSnippet(durationMs, null, isCurrent);
-      if (!isCurrent()) return;
-      const playing = new Promise<void>((resolve) => { this.onPlaying = resolve; });
+      if (remote !== this.lastRemote) return;
       try {
+        await this.pauseSong();
+        await prepare();
+        if (remote !== this.lastRemote) return;
+        await this.armSnippet(durationMs, null, isCurrent);
+
+        const startedAt = Date.now();
+        const playing = new Promise<void>((resolve) => {
+          this.onPlaying = (state) => {
+            // Older states are about the previous song.
+            if ((state.timestamp ?? startedAt) >= startedAt) resolve();
+          };
+        });
         await start();
         // Commands sent before the device starts would be overridden by the start.
-        await withTimeout(playing, START_TIMEOUT_MS);
+        if (!(await withTimeout(playing, START_TIMEOUT_MS))) console.error('The device did not start playing in time');
       } catch (error) {
         console.error('Playback failed to start:', error);
         if (isCurrent()) {
@@ -163,9 +183,11 @@ export class PlaybackController {
     return () => request === this.request;
   }
 
+  private async pauseSong(): Promise<void> {
+    if (this.trackId) await this.send(this.player.pause());
+  }
+
   private async armSnippet(durationMs: number, skipTrackId: string | null, isCurrent: () => boolean): Promise<void> {
-    if (!isCurrent()) return;
-    if (this.getGate() && this.trackId) await this.send(this.player.pause());
     if (!isCurrent()) return;
     const armed = await this.getGate()?.arm(durationMs, () => this.endSnippet());
     // The gate may have closed meanwhile.
@@ -211,14 +233,23 @@ export class PlaybackController {
   private async check(): Promise<void> {
     const { commandCount } = this;
     if (this.pending > 0) return;
-    const state = await this.player.getCurrentState().catch(() => null);
+    const state = await this.player.getCurrentState().catch((error) => {
+      console.error('Could not read the playback state:', error);
+      return null;
+    });
     if (!state || state.loading || commandCount !== this.commandCount) return;
 
     if (!state.paused) {
+      if (this.phase === 'idle' && !this.pauseConfirmed) {
+        // Our pause was lost. Following Spotify here would give the song away.
+        this.enqueue(() => this.send(this.player.pause()));
+        return;
+      }
       if (this.phase === 'idle') this.getGate()?.open();
       this.dispatch('observedPlaying');
     } else if (this.phase !== 'snippet') {
       this.dispatch('observedPaused');
+      this.pauseConfirmed = true;
     } else if (this.snippetStarted) {
       this.replaceAction();
       this.endSnippet();
@@ -229,6 +260,7 @@ export class PlaybackController {
     const phase = nextPhase(this.phase, event);
     if (phase === this.phase) return;
     this.phase = phase;
+    this.pauseConfirmed = false;
     this.onPhase(phase);
   }
 }

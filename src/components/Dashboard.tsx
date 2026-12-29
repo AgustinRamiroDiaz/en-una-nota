@@ -3,10 +3,12 @@
  * Music guessing game with Spotify playback controls
  */
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useReducer, useRef } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { useSpotifyPlayer } from '../hooks/useSpotifyPlayer';
 import { useI18n } from '../i18n/I18nContext';
+import { gameReducer, isFullyRevealed, newGame, retryDuration } from '../utils/game';
+import { getUserProfile, searchPlaylists } from '../utils/spotify';
 import { isTabAudioGateSupported } from '../utils/tabAudioGate';
 import type { SpotifyUserProfile, PlaylistSearchResult } from '../types/spotify.d';
 
@@ -21,12 +23,8 @@ function Dashboard(): React.ReactElement {
     return saved ? parseInt(saved, 10) : envDefaultDuration;
   };
   
-  const [defaultPreviewDuration, setDefaultPreviewDuration] = useState(getInitialDefaultDuration);
-  const [currentPreviewDuration, setCurrentPreviewDuration] = useState(getInitialDefaultDuration);
-  const [isArtistRevealed, setIsArtistRevealed] = useState(false);
-  const [isTitleRevealed, setIsTitleRevealed] = useState(false);
-  const [isAlbumRevealed, setIsAlbumRevealed] = useState(false);
-  const [songNumber, setSongNumber] = useState(0);
+  const [game, dispatch] = useReducer(gameReducer, undefined, () => newGame(getInitialDefaultDuration()));
+  const { revealed, songNumber, durationMs, defaultDurationMs } = game;
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<PlaylistSearchResult[]>([]);
   const [isSearching, setIsSearching] = useState(false);
@@ -52,7 +50,6 @@ function Dashboard(): React.ReactElement {
     seek,
     playNextAndPause,
     replayAndPause,
-    searchPlaylists,
     playPlaylist,
     isExactTiming,
     startExactTiming,
@@ -61,21 +58,10 @@ function Dashboard(): React.ReactElement {
 
   // Fetch user profile on mount
   useEffect(() => {
-    const fetchUserProfile = async () => {
-      if (!accessToken) return;
-      try {
-        const response = await fetch('https://api.spotify.com/v1/me', {
-          headers: { Authorization: `Bearer ${accessToken}` },
-        });
-        if (response.ok) {
-          const data = await response.json();
-          setUserProfile(data);
-        }
-      } catch (error) {
-        console.error('Error fetching user profile:', error);
-      }
-    };
-    fetchUserProfile();
+    if (!accessToken) return;
+    getUserProfile(accessToken)
+      .then(setUserProfile)
+      .catch((error) => console.error('Error fetching user profile:', error));
   }, [accessToken]);
 
   // Close profile menu when clicking outside
@@ -109,23 +95,13 @@ function Dashboard(): React.ReactElement {
 
   // Save default preview duration to localStorage
   useEffect(() => {
-    localStorage.setItem('defaultPreviewDuration', defaultPreviewDuration.toString());
-  }, [defaultPreviewDuration]);
+    localStorage.setItem('defaultPreviewDuration', defaultDurationMs.toString());
+  }, [defaultDurationMs]);
 
-  // Reset revealed state and increment song number when track changes
+  const songId = currentTrack?.uri; // local files have no id
   useEffect(() => {
-    if (currentTrack) {
-      setIsArtistRevealed(false);
-      setIsTitleRevealed(false);
-      setIsAlbumRevealed(false);
-      setSongNumber(prev => prev + 1);
-      setCurrentPreviewDuration(defaultPreviewDuration);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentTrack?.id]);
-
-  // Helper to check if everything is revealed
-  const isFullyRevealed = isArtistRevealed && isTitleRevealed && isAlbumRevealed;
+    if (songId) dispatch({ type: 'songStarted', songId });
+  }, [songId]);
 
   // Format milliseconds to mm:ss
   const formatTime = (ms: number): string => {
@@ -137,9 +113,7 @@ function Dashboard(): React.ReactElement {
 
   // Reveal all and play
   const handleRevealAll = (): void => {
-    setIsArtistRevealed(true);
-    setIsTitleRevealed(true);
-    setIsAlbumRevealed(true);
+    dispatch({ type: 'allRevealed' });
     if (isPaused) {
       togglePlay();
     }
@@ -161,35 +135,32 @@ function Dashboard(): React.ReactElement {
     }
   };
 
-  const handleDefaultDurationChange = (value: number): void => {
-    setDefaultPreviewDuration((prevDefault) => {
-      // Keep current preview in sync when user has not customized it
-      if (currentPreviewDuration === prevDefault) {
-        setCurrentPreviewDuration(value);
-      }
-      return value;
-    });
-  };
-
   // Debounced auto-search when typing
   useEffect(() => {
     // Clear results if query is too short
-    if (searchQuery.trim().length < 3) {
+    if (!accessToken || searchQuery.trim().length < 3) {
       setSearchResults([]);
+      setIsSearching(false);
       return;
     }
 
+    let isCurrent = true;
     setIsSearching(true);
     const debounceTimer = setTimeout(async () => {
-      const results = await searchPlaylists(searchQuery);
+      const results = await searchPlaylists(accessToken, searchQuery).catch((error) => {
+        console.error('Error searching playlists:', error);
+        return [];
+      });
+      if (!isCurrent) return;
       setSearchResults(results);
       setIsSearching(false);
     }, 400);
 
     return () => {
+      isCurrent = false;
       clearTimeout(debounceTimer);
     };
-  }, [searchQuery, searchPlaylists]);
+  }, [searchQuery, accessToken]);
 
   // Handle playlist selection from search results
   const handleSelectPlaylist = async (playlist: PlaylistSearchResult): Promise<void> => {
@@ -197,7 +168,7 @@ function Dashboard(): React.ReactElement {
     setSearchResults([]);
     setSearchQuery('');
     setIsSearchModalOpen(false);
-    await playPlaylist(playlist.uri, defaultPreviewDuration);
+    await playPlaylist(playlist.uri, defaultDurationMs);
   };
 
   // Slider fill for the custom range track, as a percentage of the slider's span
@@ -397,18 +368,18 @@ function Dashboard(): React.ReactElement {
           </div>
 
           <button
-            className={`cover ${isAlbumRevealed ? 'is-shown' : 'is-hidden'}`}
-            onClick={() => setIsAlbumRevealed(true)}
-            disabled={isAlbumRevealed}
-            aria-label={isAlbumRevealed ? currentTrack.album.name : `${t('reveal')} ${t('album')}`}
+            className={`cover ${revealed.album ? 'is-shown' : 'is-hidden'}`}
+            onClick={() => dispatch({ type: 'revealed', part: 'album' })}
+            disabled={revealed.album}
+            aria-label={revealed.album ? currentTrack.album.name : `${t('reveal')} ${t('album')}`}
           >
-            {isAlbumRevealed && currentTrack.album.images[0] ? (
+            {revealed.album && currentTrack.album.images[0] ? (
               <img src={currentTrack.album.images[0].url} alt="" className="cover-image" />
             ) : (
               <>
                 <span className="cover-q">?</span>
                 <span className="cover-hint">
-                  {isAlbumRevealed ? currentTrack.album.name : t('album')}
+                  {revealed.album ? currentTrack.album.name : t('album')}
                 </span>
               </>
             )}
@@ -416,23 +387,23 @@ function Dashboard(): React.ReactElement {
 
           <div className="answers">
             <button
-              className={`answer ${isTitleRevealed ? 'is-shown' : 'is-hidden'}`}
-              onClick={() => setIsTitleRevealed(true)}
-              disabled={isTitleRevealed}
+              className={`answer ${revealed.title ? 'is-shown' : 'is-hidden'}`}
+              onClick={() => dispatch({ type: 'revealed', part: 'title' })}
+              disabled={revealed.title}
             >
               <span className="answer-key">{t('song')}</span>
               <span className="answer-value">
-                {isTitleRevealed ? currentTrack.name : t('tapToReveal')}
+                {revealed.title ? currentTrack.name : t('tapToReveal')}
               </span>
             </button>
             <button
-              className={`answer ${isArtistRevealed ? 'is-shown' : 'is-hidden'}`}
-              onClick={() => setIsArtistRevealed(true)}
-              disabled={isArtistRevealed}
+              className={`answer ${revealed.artist ? 'is-shown' : 'is-hidden'}`}
+              onClick={() => dispatch({ type: 'revealed', part: 'artist' })}
+              disabled={revealed.artist}
             >
               <span className="answer-key">{t('artist')}</span>
               <span className="answer-value">
-                {isArtistRevealed
+                {revealed.artist
                   ? currentTrack.artists.map((artist) => artist.name).join(', ')
                   : t('tapToReveal')}
               </span>
@@ -463,7 +434,7 @@ function Dashboard(): React.ReactElement {
             <div className="snippet-head">
               <label htmlFor="current-duration-slider">{t('preview')}</label>
               <output htmlFor="current-duration-slider" className="snippet-value">
-                {(currentPreviewDuration / 1000).toFixed(1)}s
+                {(durationMs / 1000).toFixed(1)}s
               </output>
             </div>
             <div className="snippet-row">
@@ -473,10 +444,10 @@ function Dashboard(): React.ReactElement {
                 min="100"
                 max="5000"
                 step="100"
-                value={currentPreviewDuration}
-                onChange={(e) => setCurrentPreviewDuration(Number(e.target.value))}
+                value={durationMs}
+                onChange={(e) => dispatch({ type: 'durationSet', durationMs: Number(e.target.value) })}
                 className="nb-range"
-                style={rangeFill(currentPreviewDuration, 100, 5000)}
+                style={rangeFill(durationMs, 100, 5000)}
               />
               <button
                 className={`nb-icon nb-icon--small ${showDefaultDuration ? 'nb-icon--yellow' : ''}`}
@@ -493,7 +464,7 @@ function Dashboard(): React.ReactElement {
                 <div className="snippet-head">
                   <label htmlFor="default-duration-slider">{t('default')}</label>
                   <output htmlFor="default-duration-slider" className="snippet-value small">
-                    {(defaultPreviewDuration / 1000).toFixed(1)}s
+                    {(defaultDurationMs / 1000).toFixed(1)}s
                   </output>
                 </div>
                 <input
@@ -502,10 +473,10 @@ function Dashboard(): React.ReactElement {
                   min="100"
                   max="5000"
                   step="100"
-                  value={defaultPreviewDuration}
-                  onChange={(e) => handleDefaultDurationChange(Number(e.target.value))}
+                  value={defaultDurationMs}
+                  onChange={(e) => dispatch({ type: 'defaultDurationSet', durationMs: Number(e.target.value) })}
                   className="nb-range"
-                  style={rangeFill(defaultPreviewDuration, 100, 5000)}
+                  style={rangeFill(defaultDurationMs, 100, 5000)}
                 />
               </div>
             )}
@@ -517,9 +488,9 @@ function Dashboard(): React.ReactElement {
                 key={percent}
                 className={`nb-btn ${percent === 0 ? 'nb-btn--green' : ''}`}
                 onClick={() => {
-                  const duration = Math.round(currentPreviewDuration * (1 + percent / 100));
-                  setCurrentPreviewDuration(duration);
-                  replayAndPause(duration);
+                  const longer = retryDuration(game, percent);
+                  dispatch({ type: 'durationSet', durationMs: longer });
+                  replayAndPause(longer);
                 }}
               >
                 {percent === 0 ? t('replay') : `+${percent}%`}
@@ -531,7 +502,7 @@ function Dashboard(): React.ReactElement {
             <button
               onClick={handleRevealAll}
               className="nb-btn"
-              disabled={isFullyRevealed}
+              disabled={isFullyRevealed(game)}
             >
               {t('revealAll')}
             </button>
@@ -543,7 +514,7 @@ function Dashboard(): React.ReactElement {
               {isPaused ? <PlayIcon /> : <PauseIcon />}
             </button>
             <button
-              onClick={() => playNextAndPause(defaultPreviewDuration)}
+              onClick={() => playNextAndPause(defaultDurationMs)}
               className="nb-btn nb-btn--blue"
             >
               {t('next')}

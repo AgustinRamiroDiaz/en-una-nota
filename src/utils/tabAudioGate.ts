@@ -12,6 +12,9 @@
 
 // How long a snippet may take to be heard before the capture is considered dead.
 const DEADLINE_SLACK_MS = 10000;
+const TONE_TIMEOUT_MS = 2000;
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 type PipWindow = Window & typeof globalThis;
 
@@ -47,6 +50,35 @@ export function isTabAudioGateSupported(): boolean {
 }
 
 /** Must be called from a click: both the capture and the window require one. */
+/**
+ * Chrome sometimes starts a capture that only ever delivers silence. Plays a tone
+ * in the captured tab, where the capture mutes it, and checks that it comes through.
+ */
+async function hearsTab(context: AudioContext, source: AudioNode): Promise<boolean> {
+  const analyser = context.createAnalyser();
+  source.connect(analyser);
+  const samples = new Float32Array(analyser.fftSize);
+
+  const tabContext = new AudioContext();
+  const tone = tabContext.createOscillator();
+  const volume = tabContext.createGain();
+  volume.gain.value = 0.01;
+  tone.connect(volume).connect(tabContext.destination);
+  tone.start();
+  try {
+    for (let waited = 0; waited < TONE_TIMEOUT_MS; waited += 50) {
+      await sleep(50);
+      analyser.getFloatTimeDomainData(samples);
+      if (samples.some((sample) => Math.abs(sample) > 0.001)) return true;
+    }
+    return false;
+  } finally {
+    source.disconnect(analyser);
+    await tabContext.close();
+    await sleep(200); // let the tone clear the capture
+  }
+}
+
 export async function openTabAudioGate(message: string, onClosed: () => void): Promise<TabAudioGate> {
   const capture = navigator.mediaDevices.getDisplayMedia({
     video: true, // audio-only capture is not allowed
@@ -84,8 +116,14 @@ export async function openTabAudioGate(message: string, onClosed: () => void): P
     const context = new pip.AudioContext({ latencyHint: 'interactive' });
     await context.audioWorklet.addModule(new URL(`${process.env.PUBLIC_URL}/snippet-gate.js`, window.location.href).href);
     const node = new pip.AudioWorkletNode(context, 'snippet-gate', { outputChannelCount: [2] });
-    context.createMediaStreamSource(new pip.MediaStream([audioTrack])).connect(node).connect(context.destination);
+    const source = context.createMediaStreamSource(new pip.MediaStream([audioTrack]));
+    // Connected from the start: Chrome replays what an unconnected source buffered.
+    node.port.postMessage({ mode: 'shut', frames: 0, id: 0 });
+    source.connect(node).connect(context.destination);
     await context.resume();
+    if (!(await hearsTab(context, source))) throw new Error('The tab capture is silent');
+    if (pip.closed) throw new DOMException('The sound window was closed', 'NotAllowedError');
+    node.port.postMessage({ mode: 'open', frames: 0, id: 0 });
 
     let id = 0;
     let settleArm: ((ready: boolean) => void) | null = null;
