@@ -3,7 +3,7 @@
  * Manages language selection and provides translations
  */
 
-import React, { createContext, useCallback, useContext, useMemo, useState, useEffect, ReactNode } from 'react';
+import React, { createContext, useCallback, useMemo, useState, useEffect, ReactNode, use } from 'react';
 import es from './locales/es.json';
 import en from './locales/en.json';
 
@@ -63,14 +63,14 @@ export function I18nProvider({ children }: I18nProviderProps): React.ReactElemen
 
   const value = useMemo<I18nContextValue>(() => ({ locale, setLocale, t, locales: SUPPORTED_LOCALES }), [locale, t]);
 
-  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
+  return <I18nContext value={value}>{children}</I18nContext>;
 }
 
 /**
  * Hook to use internationalization
  */
 export function useI18n(): I18nContextValue {
-  const context = useContext(I18nContext);
+  const context = use(I18nContext);
   if (!context) {
     throw new Error('useI18n must be used within an I18nProvider');
   }

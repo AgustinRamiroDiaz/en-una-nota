@@ -123,7 +123,7 @@ export async function openTabAudioGate(message: string, onClosed: () => void): P
     assertPipOpen();
 
     const context = new pip.AudioContext({ latencyHint: 'interactive' });
-    await context.audioWorklet.addModule(new URL(`${process.env.PUBLIC_URL ?? ''}/snippet-gate.js`, window.location.href).href);
+    await context.audioWorklet.addModule(new URL(`${process.env.PUBLIC_URL}/snippet-gate.js`, window.location.href).href);
     const node = new pip.AudioWorkletNode(context, 'snippet-gate', { outputChannelCount: [2] });
     const source = context.createMediaStreamSource(new pip.MediaStream([audioTrack]));
     // Connected from the start: Chrome replays what an unconnected source buffered.
