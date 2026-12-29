@@ -193,11 +193,11 @@ function Dashboard(): React.ReactElement {
 
   // Handle playlist selection from search results
   const handleSelectPlaylist = async (playlist: PlaylistSearchResult): Promise<void> => {
-    await playPlaylist(playlist.uri, defaultPreviewDuration);
     setPlaylistName(playlist.name);
     setSearchResults([]);
     setSearchQuery('');
     setIsSearchModalOpen(false);
+    await playPlaylist(playlist.uri, defaultPreviewDuration);
   };
 
   // Slider fill for the custom range track, as a percentage of the slider's span

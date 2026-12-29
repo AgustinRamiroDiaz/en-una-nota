@@ -196,3 +196,11 @@ test('pausing from another device updates the play button', async ({ page }) => 
   await page.evaluate(() => new (window as any).Spotify.Player({ getOAuthToken: () => {} }).pause());
   await expect(playButton(page)).toHaveAccessibleName('Play');
 });
+
+test('the search closes as soon as a playlist is picked', async ({ page }) => {
+  const fake = await setupFakeSpotify(page, { deviceMs: [2000, 2000] });
+  await startPlaylist(page);
+  await expect(page.locator('.search-overlay')).toHaveCount(0, { timeout: 1000 });
+  expect(await fake.isPlaying()).toBe(false);
+  await fake.waitForStretches(1);
+});
