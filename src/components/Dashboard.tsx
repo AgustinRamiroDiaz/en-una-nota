@@ -7,6 +7,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { useSpotifyPlayer } from '../hooks/useSpotifyPlayer';
 import { useI18n } from '../i18n/I18nContext';
+import { isTabAudioGateSupported } from '../utils/tabAudioGate';
 import type { SpotifyUserProfile, PlaylistSearchResult } from '../types/spotify.d';
 
 function Dashboard(): React.ReactElement {
@@ -34,6 +35,7 @@ function Dashboard(): React.ReactElement {
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
   const [isSearchModalOpen, setIsSearchModalOpen] = useState(false);
   const [showDefaultDuration, setShowDefaultDuration] = useState(false);
+  const [exactTimingFailed, setExactTimingFailed] = useState(false);
   const profileMenuRef = useRef<HTMLDivElement>(null);
   const searchModalRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -52,6 +54,9 @@ function Dashboard(): React.ReactElement {
     replayAndPause,
     searchPlaylists,
     playPlaylist,
+    isExactTiming,
+    startExactTiming,
+    stopExactTiming,
   } = useSpotifyPlayer(accessToken, currentPreviewDuration);
 
   // Fetch user profile on mount
@@ -137,6 +142,22 @@ function Dashboard(): React.ReactElement {
     setIsAlbumRevealed(true);
     if (isPaused) {
       togglePlay();
+    }
+  };
+
+  const handleExactTiming = async (): Promise<void> => {
+    if (isExactTiming) {
+      stopExactTiming();
+      return;
+    }
+    setExactTimingFailed(false);
+    try {
+      await startExactTiming(t('exactTimingWindow'));
+    } catch (error) {
+      // NotAllowedError: the user dismissed the share prompt
+      if ((error as Error).name === 'NotAllowedError') return;
+      console.error('Exact timing failed:', error);
+      setExactTimingFailed(true);
     }
   };
 
@@ -333,6 +354,21 @@ function Dashboard(): React.ReactElement {
           <span className="status-dot" />
           {t('initializing')}
         </div>
+      )}
+
+      {isReady && isTabAudioGateSupported() && (
+        <section className="exact-timing nb-card">
+          <p role={exactTimingFailed ? 'alert' : undefined}>
+            {t(exactTimingFailed ? 'exactTimingFailed' : 'exactTimingHint')}
+          </p>
+          <button
+            className={`nb-btn ${isExactTiming ? 'nb-btn--green' : ''}`}
+            onClick={handleExactTiming}
+            aria-pressed={isExactTiming}
+          >
+            {t('exactTiming')}
+          </button>
+        </section>
       )}
 
       {isReady && !currentTrack && (

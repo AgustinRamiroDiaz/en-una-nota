@@ -10,6 +10,7 @@ Play now at https://agustinramirodiaz.github.io/en-una-nota/!
 - 🎮 Guess the song based on the music from the selected playlist
 - ▶️ Full-length playback (not just 30-second previews)
 - ▶️ Play/pause controls for each round
+- ⏱️ Exact timing mode (desktop Chrome): snippets are cut to the exact length by routing the tab's own audio through a small sound window
 - 🔐 Secure OAuth 2.0 authentication with PKCE
 - 📱 Responsive design for mobile and desktop
 - 🎨 Neobrutalist "Neo Pop" UI
