@@ -8,6 +8,7 @@ export interface FakeSdkConfig {
   seed?: number;
   connectMs?: Range;
   commandMs?: Range;
+  pauseMs?: Range;
   eventMs?: Range;
   duplicateEventChance?: number;
   tone?: boolean;
@@ -124,6 +125,7 @@ export async function setupFakeSpotify(page: Page, options: FakeSpotifyOptions =
   return {
     audible: (): Promise<AudibleStretch[]> => page.evaluate(() => (window as any).__fakeSpotify.audible),
     isPlaying: (): Promise<boolean> => page.evaluate(() => (window as any).__fakeSpotify.audio !== null),
+    trackIndex: (): Promise<number> => page.evaluate(() => (window as any).__fakeSpotify.index),
     pauseCount: (): Promise<number> =>
       page.evaluate(() => (window as any).__fakeSpotify.commands.filter((c: { name: string }) => c.name === 'pause').length),
 

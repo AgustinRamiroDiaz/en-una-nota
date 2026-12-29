@@ -19,6 +19,8 @@ const OFFSET_MAX_ERROR_MS = 500;
 // Fallback stop when no usable playing state arrives (e.g. a very long buffer).
 const DEADLINE_SLACK_MS = 10000;
 
+type Pausable = Pick<SpotifyPlayer, 'pause'>;
+
 export interface SnippetTarget {
   stopAt: number;
   // Events for this track predate the skip that armed the snippet.
@@ -78,7 +80,7 @@ export class SnippetController {
   private pendingCalibration: number | null = null;
   private offset = loadOffset();
 
-  arm(player: SpotifyPlayer, durationMs: number, skipTrackId: string | null): void {
+  arm(player: Pausable, durationMs: number, skipTrackId: string | null): void {
     this.clearTimers();
     this.target = { stopAt: durationMs, skipTrackId, started: false };
     this.pendingCalibration = null;
@@ -89,7 +91,7 @@ export class SnippetController {
     logSnippet('arm', { stopAt: durationMs, skipTrackId, offset: this.offset });
   }
 
-  onState(player: SpotifyPlayer, state: SpotifyPlayerState): void {
+  onState(player: Pausable, state: SpotifyPlayerState): void {
     const now = Date.now();
     logSnippet('state', {
       paused: state.paused,
@@ -139,7 +141,7 @@ export class SnippetController {
     this.pendingCalibration = null;
   }
 
-  private stop(player: SpotifyPlayer, calibrate: boolean): void {
+  private stop(player: Pausable, calibrate: boolean): void {
     if (!this.target) return;
     this.pendingCalibration = calibrate ? this.target.stopAt : null;
     this.target = null;

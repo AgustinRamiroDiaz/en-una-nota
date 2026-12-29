@@ -21,6 +21,7 @@
     seed: 1,
     connectMs: [100, 300],
     commandMs: [20, 80],
+    pauseMs: null, // overrides commandMs for pause
     eventMs: [5, 30],
     duplicateEventChance: 0.3,
     reemitMs: [700, 1500],
@@ -183,7 +184,7 @@
 
   const command = async (name, apply) => {
     fake.commands.push({ name, at: performance.now() });
-    await sleep(config.commandMs);
+    await sleep((name === 'pause' && config.pauseMs) || config.commandMs);
     apply();
   };
 

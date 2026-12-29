@@ -125,6 +125,35 @@ test('a song that is still playing does not leak into the next snippet', async (
   expectHeard(heard[2], 500, 2);
 });
 
+test('presses that follow next quickly do not undo it', async ({ page }) => {
+  const speakers = await recordSpeakers(page);
+  const fake = await setupFakeSpotify(page, { previewMs: 500, sdk: { tone: true } });
+  await enable(page);
+  await pickPlaylist(page);
+  await fake.waitForStretches(1);
+  await page.waitForTimeout(500);
+
+  await page.evaluate(() => {
+    const next = document.querySelector<HTMLElement>('.transport .nb-btn--blue')!;
+    next.click();
+    next.click();
+  });
+  await expect.poll(() => fake.trackIndex()).toBe(2);
+  await page.waitForTimeout(2500);
+  const heard = await speakers();
+  expect(heard).toHaveLength(2);
+  expectHeard(heard[1], 500, 3);
+
+  await page.evaluate(() => {
+    document.querySelector<HTMLElement>('.transport .nb-btn--blue')!.click();
+    document.querySelector<HTMLElement>('.play-button')!.click();
+  });
+  await expect.poll(() => fake.trackIndex()).toBe(3);
+  await page.waitForTimeout(1500);
+  expect(await fake.isPlaying()).toBe(false);
+  await expect(page.locator('.play-button')).toHaveAccessibleName('Play');
+});
+
 test('closing the sound window mid-snippet pauses and falls back to the timer', async ({ page }) => {
   const fake = await setupFakeSpotify(page, { previewMs: 3000, sdk: { tone: true } });
   await enable(page);
