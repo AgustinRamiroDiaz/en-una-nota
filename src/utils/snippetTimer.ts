@@ -25,6 +25,7 @@ export interface SnippetTarget {
   stopAt: number;
   // Events for this track predate the skip that armed the snippet.
   skipTrackId: string | null;
+  armedAt: number;
   started: boolean;
 }
 
@@ -50,9 +51,10 @@ export function decideSnippetStop(
   if (state.paused || state.loading) return { kind: 'hold' };
 
   const position = livePosition(state, now);
-  // Before the snippet has started, a position past the target is a stale
-  // event from before the seek/replay that armed it.
-  if (!target.started && position >= target.stopAt) return { kind: 'ignore' };
+  // Until the seek/replay that armed the snippet takes effect, events still
+  // report the old position. A new event that arrives late counts as started.
+  const isOld = state.position >= target.stopAt || (state.timestamp ?? now) < target.armedAt;
+  if (!target.started && isOld && position >= target.stopAt) return { kind: 'ignore' };
 
   return { kind: 'schedule', delayMs: Math.max(0, target.stopAt - offsetMs - position) };
 }
@@ -82,7 +84,7 @@ export class SnippetController {
 
   arm(player: Pausable, durationMs: number, skipTrackId: string | null): void {
     this.clearTimers();
-    this.target = { stopAt: durationMs, skipTrackId, started: false };
+    this.target = { stopAt: durationMs, skipTrackId, armedAt: Date.now(), started: false };
     this.pendingCalibration = null;
     this.deadlineTimer = setTimeout(() => {
       logSnippet('deadline', { stopAt: durationMs });

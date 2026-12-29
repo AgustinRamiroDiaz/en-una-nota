@@ -57,6 +57,10 @@ export class PlaybackController {
   private snippetStarted = false;
   // Whether Spotify has reported the pause that made the phase idle.
   private pauseConfirmed = true;
+  // Song changes that were requested and are not done yet.
+  private songChanges = 0;
+  // The song `next` skipped, until Spotify reports another one.
+  private skippedTrackId: string | null = null;
   private lastRemote = 0;
   private checkTimer: ReturnType<typeof setTimeout> | undefined;
   private onPlaying: ((state: SpotifyPlayerState) => void) | null = null;
@@ -71,6 +75,7 @@ export class PlaybackController {
 
   onState(state: SpotifyPlayerState): void {
     this.trackId = state.track_window.current_track?.id ?? null;
+    if (this.trackId !== this.skippedTrackId) this.skippedTrackId = null;
     this.timer.onState(this.stopper, state);
     if (!state.paused) {
       this.onPlaying?.(state);
@@ -80,15 +85,26 @@ export class PlaybackController {
   }
 
   toggle(): void {
-    this.replaceAction();
     if (this.phase === 'idle') {
-      this.dispatch('play');
-      this.getGate()?.open();
-      void this.enqueue(() => this.send(this.player.resume()));
-    } else {
-      this.dispatch('pause');
-      void this.enqueue(() => this.send(this.player.pause()));
+      this.play();
+      return;
     }
+    this.replaceAction();
+    this.dispatch('pause');
+    void this.enqueue(() => this.send(this.player.pause()));
+  }
+
+  /**
+   * Lets the song play on, also when a snippet was going to stop it. Leaves the
+   * snippet of a song that is still loading alone: this is about the current one.
+   */
+  play(): void {
+    if (this.phase === 'free') return;
+    if (this.phase === 'snippet' && (this.songChanges > 0 || this.skippedTrackId !== null)) return;
+    this.replaceAction();
+    this.dispatch('play');
+    this.getGate()?.open();
+    void this.enqueue(() => this.send(this.player.resume()));
   }
 
   seek(positionMs: number): void {
@@ -106,9 +122,10 @@ export class PlaybackController {
 
   next(durationMs: number): Promise<void> {
     const isCurrent = this.requestSnippet();
-    return this.enqueue(async () => {
+    return this.changeSong(async () => {
       if (this.getGate()) await this.pauseSong();
       await this.armSnippet(durationMs, this.trackId, isCurrent);
+      this.skippedTrackId = this.trackId;
       // Runs even when replaced: pressing next twice skips two songs.
       await this.send(this.player.nextTrack());
     });
@@ -133,7 +150,7 @@ export class PlaybackController {
   playRemote(durationMs: number, prepare: () => Promise<void>, start: () => Promise<void>): Promise<void> {
     const isCurrent = this.requestSnippet();
     const remote = ++this.lastRemote;
-    return this.enqueue(async () => {
+    return this.changeSong(async () => {
       if (remote !== this.lastRemote) return;
       try {
         await this.pauseSong();
@@ -200,6 +217,12 @@ export class PlaybackController {
     const paused = this.track(this.send(this.player.pause()));
     this.queue = Promise.all([this.queue, paused]);
     return paused;
+  }
+
+  private async changeSong(command: () => Promise<void>): Promise<void> {
+    this.songChanges += 1;
+    await this.enqueue(command);
+    this.songChanges -= 1;
   }
 
   private enqueue(command: () => Promise<void>): Promise<void> {

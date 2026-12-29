@@ -38,6 +38,38 @@ export function getAuthorizationUrl(codeChallenge: string): string {
   return `${SPOTIFY_AUTH_ENDPOINT}?${params.toString()}`;
 }
 
+// Other tabs wait for a renewal, so a stalled one must not last.
+const TOKEN_REQUEST_TIMEOUT_MS = 10_000;
+
+/** Spotify no longer accepts the session: the user has to log in again. */
+export class SessionExpiredError extends Error {
+  constructor(message = 'The Spotify session is over') {
+    super(message);
+    this.name = 'SessionExpiredError';
+  }
+}
+
+function requestToken(params: URLSearchParams): Promise<Response> {
+  return fetch(SPOTIFY_TOKEN_ENDPOINT, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: params.toString(),
+    signal: AbortSignal.timeout(TOKEN_REQUEST_TIMEOUT_MS),
+  });
+}
+
+/** Throws SessionExpiredError if Spotify no longer accepts the refresh token. */
+export async function refreshAccessToken(refreshToken: string): Promise<TokenResponse> {
+  const response = await requestToken(new URLSearchParams({
+    grant_type: 'refresh_token',
+    refresh_token: refreshToken,
+    client_id: process.env.REACT_APP_SPOTIFY_CLIENT_ID ?? '',
+  }));
+  if (response.status === 400) throw new SessionExpiredError(`Spotify rejected the refresh token: ${response.status}`);
+  if (!response.ok) throw new Error(`Token refresh failed: ${response.status}`);
+  return (await response.json()) as TokenResponse;
+}
+
 /**
  * Exchanges an authorization code for an access token using PKCE
  * @param code - The authorization code from Spotify callback
@@ -53,13 +85,7 @@ export async function exchangeCodeForToken(code: string, codeVerifier: string): 
     code_verifier: codeVerifier,
   });
 
-  const response = await fetch(SPOTIFY_TOKEN_ENDPOINT, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/x-www-form-urlencoded',
-    },
-    body: params.toString(),
-  });
+  const response = await requestToken(params);
 
   if (!response.ok) {
     const errorData = (await response.json()) as { error: string; error_description?: string };

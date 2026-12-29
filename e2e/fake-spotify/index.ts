@@ -18,6 +18,8 @@ export interface FakeSdkConfig {
   resumeMs?: Range;
   reportLoading?: boolean;
   staleEventOnSkip?: boolean;
+  accountError?: boolean;
+  connectFails?: boolean;
 }
 
 export interface FakeSpotifyOptions {

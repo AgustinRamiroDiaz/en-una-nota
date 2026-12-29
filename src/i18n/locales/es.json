@@ -1,6 +1,8 @@
 {
   "appName": "En Una Nota",
   "initializing": "Inicializando Spotify Player...",
+  "noPremium": "Para escuchar música acá hace falta Spotify Premium. Cerrá sesión para usar otra cuenta.",
+  "failed": "No se pudo iniciar el reproductor de Spotify. Recargá la página para volver a intentar.",
   "searchPlaylist": "Buscar Playlist",
   "searchPlaceholder": "Buscar playlist...",
   "searchHint": "Escribe al menos 3 caracteres",
