@@ -10,6 +10,7 @@ export interface FakeSdkConfig {
   commandMs?: Range;
   eventMs?: Range;
   duplicateEventChance?: number;
+  tone?: boolean;
   reemitMs?: Range;
   bufferMs?: Range;
   seekBufferMs?: Range;
@@ -138,6 +139,10 @@ export async function setupFakeSpotify(page: Page, options: FakeSpotifyOptions =
 
 export async function startPlaylist(page: Page) {
   await page.goto('/');
+  await pickPlaylist(page);
+}
+
+export async function pickPlaylist(page: Page) {
   await page.getByLabel('Search Playlist').click();
   await page.getByPlaceholder('Search playlist...').fill('rock');
   await page.getByRole('button', { name: /Rock Classics/ }).click();

@@ -1,5 +1,5 @@
 import { test, expect, Page } from '@playwright/test';
-import { setupFakeSpotify, startPlaylist, AudibleStretch } from './fake-spotify';
+import { setupFakeSpotify, startPlaylist, pickPlaylist, AudibleStretch } from './fake-spotify';
 
 // Pause latency in the fake is 20–80 ms and the stop offset starts at 0, so a
 // snippet runs a little long until calibration catches up. Timer jitter in the
@@ -63,6 +63,23 @@ test('next plays a snippet of the new track despite a stale state for the old on
   expect(second.trackId).not.toBe(first.trackId);
   expectSnippet(second, 1000);
   await expectStaysPaused(page, fake);
+});
+
+test('a longer retry applies at once and does not carry over to the next song or playlist', async ({ page }) => {
+  const fake = await setupFakeSpotify(page);
+  await startPlaylist(page);
+  await fake.waitForStretches(1);
+
+  await page.getByRole('button', { name: '+100%' }).click();
+  await fake.waitForStretches(2);
+  await page.getByRole('button', { name: 'Next' }).click();
+  await fake.waitForStretches(3);
+  await page.getByRole('button', { name: '+100%' }).click();
+  await fake.waitForStretches(4);
+  await pickPlaylist(page);
+  const stretches = await fake.waitForStretches(5);
+
+  [1000, 2000, 1000, 2000, 1000].forEach((ms, i) => expectSnippet(stretches[i], ms));
 });
 
 test('replay while playing past the target restarts the snippet from the beginning', async ({ page }) => {

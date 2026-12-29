@@ -7,6 +7,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { useSpotifyPlayer } from '../hooks/useSpotifyPlayer';
 import { useI18n } from '../i18n/I18nContext';
+import { isTabAudioGateSupported } from '../utils/tabAudioGate';
 import type { SpotifyUserProfile, PlaylistSearchResult } from '../types/spotify.d';
 
 function Dashboard(): React.ReactElement {
@@ -34,6 +35,7 @@ function Dashboard(): React.ReactElement {
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
   const [isSearchModalOpen, setIsSearchModalOpen] = useState(false);
   const [showDefaultDuration, setShowDefaultDuration] = useState(false);
+  const [exactTimingFailed, setExactTimingFailed] = useState(false);
   const profileMenuRef = useRef<HTMLDivElement>(null);
   const searchModalRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -52,7 +54,10 @@ function Dashboard(): React.ReactElement {
     replayAndPause,
     searchPlaylists,
     playPlaylist,
-  } = useSpotifyPlayer(accessToken, currentPreviewDuration);
+    isExactTiming,
+    startExactTiming,
+    stopExactTiming,
+  } = useSpotifyPlayer(accessToken);
 
   // Fetch user profile on mount
   useEffect(() => {
@@ -140,6 +145,22 @@ function Dashboard(): React.ReactElement {
     }
   };
 
+  const handleExactTiming = async (): Promise<void> => {
+    if (isExactTiming) {
+      stopExactTiming();
+      return;
+    }
+    setExactTimingFailed(false);
+    try {
+      await startExactTiming(t('exactTimingWindow'));
+    } catch (error) {
+      // NotAllowedError: the user dismissed the share prompt
+      if ((error as Error).name === 'NotAllowedError') return;
+      console.error('Exact timing failed:', error);
+      setExactTimingFailed(true);
+    }
+  };
+
   const handleDefaultDurationChange = (value: number): void => {
     setDefaultPreviewDuration((prevDefault) => {
       // Keep current preview in sync when user has not customized it
@@ -172,7 +193,7 @@ function Dashboard(): React.ReactElement {
 
   // Handle playlist selection from search results
   const handleSelectPlaylist = async (playlist: PlaylistSearchResult): Promise<void> => {
-    await playPlaylist(playlist.uri);
+    await playPlaylist(playlist.uri, defaultPreviewDuration);
     setPlaylistName(playlist.name);
     setSearchResults([]);
     setSearchQuery('');
@@ -335,6 +356,27 @@ function Dashboard(): React.ReactElement {
         </div>
       )}
 
+      {isReady && isTabAudioGateSupported() && (
+        <section className="exact-timing nb-card">
+          <p role={exactTimingFailed ? 'alert' : undefined}>
+            {t(exactTimingFailed ? 'exactTimingFailed' : 'exactTimingHint')}
+          </p>
+          <button
+            className={`nb-btn ${isExactTiming ? 'nb-btn--green' : ''}`}
+            onClick={handleExactTiming}
+            aria-pressed={isExactTiming}
+          >
+            {t('exactTiming')}
+          </button>
+        </section>
+      )}
+
+      {isReady && !isTabAudioGateSupported() && (
+        <section className="exact-timing nb-card">
+          <p>{t('exactTimingUnsupported')}</p>
+        </section>
+      )}
+
       {isReady && !currentTrack && (
         <section className="empty-card nb-card">
           <h2>{t('emptyTitle')}</h2>
@@ -475,10 +517,9 @@ function Dashboard(): React.ReactElement {
                 key={percent}
                 className={`nb-btn ${percent === 0 ? 'nb-btn--green' : ''}`}
                 onClick={() => {
-                  if (percent > 0) {
-                    setCurrentPreviewDuration(prev => Math.round(prev * (1 + percent / 100)));
-                  }
-                  replayAndPause();
+                  const duration = Math.round(currentPreviewDuration * (1 + percent / 100));
+                  setCurrentPreviewDuration(duration);
+                  replayAndPause(duration);
                 }}
               >
                 {percent === 0 ? t('replay') : `+${percent}%`}
@@ -502,7 +543,7 @@ function Dashboard(): React.ReactElement {
               {isPaused ? <PlayIcon /> : <PauseIcon />}
             </button>
             <button
-              onClick={playNextAndPause}
+              onClick={() => playNextAndPause(defaultPreviewDuration)}
               className="nb-btn nb-btn--blue"
             >
               {t('next')}

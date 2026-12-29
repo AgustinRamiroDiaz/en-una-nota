@@ -29,6 +29,7 @@
     resumeMs: [10, 40],
     reportLoading: true,
     staleEventOnSkip: true,
+    tone: false, // play a sine per track at 500 Hz × its number while audio is audible
     ...window.__fakeSpotifyConfig,
   };
 
@@ -125,13 +126,24 @@
     });
   };
 
+  let toneContext = null;
+  let tone = null;
+
   const startAudio = (fromPos) => {
     fake.audio = { trackId: track().id, fromPos, startedAt: performance.now() };
+    if (config.tone) {
+      toneContext ??= new AudioContext();
+      tone = new OscillatorNode(toneContext, { frequency: 500 * (fake.index + 1) });
+      tone.connect(new GainNode(toneContext, { gain: 0.2 })).connect(toneContext.destination);
+      tone.start();
+    }
   };
 
   const stopAudio = () => {
     if (!fake.audio) return;
     const endedAt = performance.now();
+    tone?.stop();
+    tone = null;
     fake.audible.push({
       ...fake.audio,
       endedAt,
