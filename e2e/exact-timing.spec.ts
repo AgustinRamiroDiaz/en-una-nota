@@ -171,6 +171,21 @@ test('closing the sound window mid-snippet pauses and falls back to the timer', 
   expect(stretches[1].ms).toBeLessThan(3200);
 });
 
+test('closing the sound window while a snippet is starting still stops the song', async ({ page }) => {
+  const fake = await setupFakeSpotify(page, { previewMs: 1000, sdk: { tone: true } });
+  await enable(page);
+  await pickPlaylist(page);
+  await fake.waitForStretches(1);
+
+  await page.getByRole('button', { name: 'Next' }).click();
+  await page.evaluate(() => (window as any).documentPictureInPicture.window.close());
+  const stretches = await fake.waitForStretches(2);
+  expect(stretches[1].trackId).not.toBe(stretches[0].trackId);
+  expect(stretches[1].ms).toBeLessThan(1200);
+  await page.waitForTimeout(1000);
+  expect(await fake.isPlaying()).toBe(false);
+});
+
 test('a capture that stays silent is given up on, and the song paused', async ({ page }) => {
   const fake = await setupFakeSpotify(page, { previewMs: 500, sdk: { tone: false } });
   await enable(page);

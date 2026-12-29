@@ -2,7 +2,8 @@
  * Playback state machine
  *
  * The phase is what the player is meant to be doing. Spotify's own state arrives
- * late, so it only moves the phase when no command of ours is on its way.
+ * late, so a mismatch only moves the phase if it is still there once our commands
+ * have settled.
  */
 
 import { SnippetController } from './snippetTimer';
@@ -28,7 +29,6 @@ export type PlaybackEvent =
 // Events missing from a phase leave it unchanged.
 const TRANSITIONS: Record<PlaybackPhase, Partial<Record<PlaybackEvent, PlaybackPhase>>> = {
   idle: { snippetRequested: 'snippet', play: 'free', observedPlaying: 'free' },
-  // Spotify reports short pauses while it loads a song, so they don't end a snippet.
   snippet: { snippetEnded: 'idle', play: 'free', pause: 'idle', seek: 'free' },
   free: { snippetRequested: 'snippet', pause: 'idle', observedPaused: 'idle' },
 };
@@ -39,110 +39,189 @@ export function nextPhase(phase: PlaybackPhase, event: PlaybackEvent): PlaybackP
 
 // A command Spotify never answers must not block the ones after it.
 const COMMAND_TIMEOUT_MS = 5000;
-
-function withTimeout(command: Promise<void>): Promise<void> {
-  return Promise.race([command, new Promise<void>((resolve) => setTimeout(resolve, COMMAND_TIMEOUT_MS))]);
-}
+// How long Spotify gets to catch up before its state is compared with the phase.
+const CHECK_DELAY_MS = 500;
+// Longest wait for the device to start after the Web API accepted a play request.
+const START_TIMEOUT_MS = 3000;
 
 export class PlaybackController {
-  /** Cuts snippets while set; otherwise the timer does. */
-  gate: TabAudioGate | null = null;
-
   private phase: PlaybackPhase = 'idle';
   private timer = new SnippetController();
   private trackId: string | null = null;
+  // Changes when an action replaces the previous one.
   private request = 0;
+  private lastSeek = 0;
   private queue: Promise<unknown> = Promise.resolve();
   private pending = 0;
-  private settledAt = 0;
+  private commandCount = 0;
+  private snippetStarted = false;
+  private checkTimer: ReturnType<typeof setTimeout> | undefined;
+  private onPlaying: (() => void) | null = null;
   private stopper = { pause: () => this.endSnippet() };
 
-  constructor(private player: SpotifyPlayer, private onPhase: (phase: PlaybackPhase) => void) {}
+  /** `getGate` returns the gate that cuts snippets, or null to use the timer. */
+  constructor(
+    private player: SpotifyPlayer,
+    private getGate: () => TabAudioGate | null,
+    private onPhase: (phase: PlaybackPhase) => void
+  ) {}
 
   onState(state: SpotifyPlayerState): void {
     this.trackId = state.track_window.current_track?.id ?? null;
     this.timer.onState(this.stopper, state);
-    if (this.pending > 0 || (state.timestamp ?? Date.now()) < this.settledAt) return;
-    this.dispatch(state.paused ? 'observedPaused' : 'observedPlaying');
+    if (!state.paused) {
+      this.onPlaying?.();
+      if (this.phase === 'snippet' && this.pending === 0 && !state.loading) this.snippetStarted = true;
+    }
+    if (state.paused !== (this.phase === 'idle')) this.scheduleCheck();
   }
 
   toggle(): void {
-    const event = this.phase === 'idle' ? 'play' : 'pause';
-    this.disarm();
-    this.dispatch(event);
-    if (event === 'play') this.gate?.open();
-    this.enqueue(() => (event === 'play' ? this.player.resume() : this.player.pause()));
+    this.replaceAction();
+    if (this.phase === 'idle') {
+      this.dispatch('play');
+      this.getGate()?.open();
+      this.enqueue(() => this.send(this.player.resume()));
+    } else {
+      this.dispatch('pause');
+      this.enqueue(() => this.send(this.player.pause()));
+    }
   }
 
   seek(positionMs: number): void {
-    this.disarm();
+    this.replaceAction();
     this.dispatch('seek');
-    if (this.phase === 'free') this.gate?.open();
-    this.enqueue(() => this.player.seek(positionMs));
+    if (this.phase === 'free') this.getGate()?.open();
+    const seek = ++this.lastSeek;
+    this.enqueue(async () => {
+      if (seek !== this.lastSeek) return;
+      await this.send(this.player.seek(positionMs));
+      // The seek may have replaced a snippet that had not started yet.
+      if (this.phase === 'free') await this.send(this.player.resume());
+    });
   }
 
   next(durationMs: number): Promise<void> {
-    // Runs even when replaced: pressing next twice skips two songs.
-    return this.snippet(durationMs, () => this.player.nextTrack(), { skipsTrack: true });
+    const isCurrent = this.requestSnippet();
+    return this.enqueue(async () => {
+      await this.armSnippet(durationMs, this.trackId, isCurrent);
+      // Runs even when replaced: pressing next twice skips two songs.
+      await this.send(this.player.nextTrack());
+    });
   }
 
   replay(durationMs: number): Promise<void> {
-    return this.snippet(durationMs, () => this.player.seek(0).then(() => this.player.resume()));
+    const isCurrent = this.requestSnippet();
+    return this.enqueue(async () => {
+      await this.armSnippet(durationMs, null, isCurrent);
+      if (!isCurrent()) return;
+      await this.send(this.player.seek(0));
+      await this.send(this.player.resume());
+    });
   }
 
-  /** Runs `start`, which begins playback, and stops it after `durationMs`. */
-  snippet(durationMs: number, start: () => Promise<void>, { skipsTrack = false } = {}): Promise<void> {
-    this.disarm();
-    const request = this.request;
-    const isCurrent = () => request === this.request;
-    this.dispatch('snippetRequested');
-
+  /** Plays a snippet of what `start` makes the device play through the Web API. */
+  playRemote(durationMs: number, start: () => Promise<void>): Promise<void> {
+    const isCurrent = this.requestSnippet();
     return this.enqueue(async () => {
-      if (isCurrent()) {
-        if (this.gate) {
-          if (this.trackId) await this.player.pause();
-          if (isCurrent()) await this.gate?.arm(durationMs, () => this.endSnippet());
-        } else {
-          this.timer.arm(this.stopper, durationMs, skipsTrack ? this.trackId : null);
+      await this.armSnippet(durationMs, null, isCurrent);
+      if (!isCurrent()) return;
+      const playing = new Promise<void>((resolve) => { this.onPlaying = resolve; });
+      try {
+        await start();
+        // Commands sent before the device starts would be overridden by the start.
+        await withTimeout(playing, START_TIMEOUT_MS);
+      } catch (error) {
+        console.error('Playback failed to start:', error);
+        if (isCurrent()) {
+          this.replaceAction();
+          this.endSnippet();
         }
+      } finally {
+        this.onPlaying = null;
       }
-      if (isCurrent() || skipsTrack) await start();
     });
   }
 
   dispose(): void {
-    this.disarm();
+    this.replaceAction();
+    this.commandCount += 1;
+    clearTimeout(this.checkTimer);
   }
 
-  private disarm(): void {
+  private replaceAction(): void {
     this.request += 1;
     this.timer.cancel();
-    this.gate?.shut();
+    this.getGate()?.shut();
+  }
+
+  private requestSnippet(): () => boolean {
+    this.replaceAction();
+    this.snippetStarted = false;
+    this.dispatch('snippetRequested');
+    const request = this.request;
+    return () => request === this.request;
+  }
+
+  private async armSnippet(durationMs: number, skipTrackId: string | null, isCurrent: () => boolean): Promise<void> {
+    if (!isCurrent()) return;
+    if (this.getGate() && this.trackId) await this.send(this.player.pause());
+    if (!isCurrent()) return;
+    const armed = await this.getGate()?.arm(durationMs, () => this.endSnippet());
+    // The gate may have closed meanwhile.
+    if (!armed && isCurrent()) this.timer.arm(this.stopper, durationMs, skipTrackId);
   }
 
   // Skips the queue: waiting for a slow reply to the start would lengthen the snippet.
   private endSnippet(): Promise<void> {
     this.dispatch('snippetEnded');
-    const paused = this.track(withTimeout(this.player.pause()));
+    const paused = this.track(this.send(this.player.pause()));
     this.queue = Promise.all([this.queue, paused]);
     return paused;
   }
 
   private enqueue(command: () => Promise<void>): Promise<void> {
-    const done = this.track(this.queue.then(() => withTimeout(command())));
+    const done = this.track(this.queue.then(command));
     this.queue = done;
     return done;
   }
 
   private async track(command: Promise<void>): Promise<void> {
     this.pending += 1;
+    this.commandCount += 1;
+    await command;
+    this.pending -= 1;
+    if (this.pending === 0) this.scheduleCheck();
+  }
+
+  // Failures are only logged: the check that follows picks up what really happened.
+  private async send(command: Promise<void>): Promise<void> {
     try {
-      await command;
+      if (!(await withTimeout(command, COMMAND_TIMEOUT_MS))) console.error('Spotify did not answer a playback command');
     } catch (error) {
       console.error('Playback command failed:', error);
-    } finally {
-      this.pending -= 1;
-      this.settledAt = Date.now();
+    }
+  }
+
+  private scheduleCheck(): void {
+    clearTimeout(this.checkTimer);
+    this.checkTimer = setTimeout(() => this.check(), CHECK_DELAY_MS);
+  }
+
+  private async check(): Promise<void> {
+    const { commandCount } = this;
+    if (this.pending > 0) return;
+    const state = await this.player.getCurrentState().catch(() => null);
+    if (!state || state.loading || commandCount !== this.commandCount) return;
+
+    if (!state.paused) {
+      if (this.phase === 'idle') this.getGate()?.open();
+      this.dispatch('observedPlaying');
+    } else if (this.phase !== 'snippet') {
+      this.dispatch('observedPaused');
+    } else if (this.snippetStarted) {
+      this.replaceAction();
+      this.endSnippet();
     }
   }
 
@@ -152,4 +231,12 @@ export class PlaybackController {
     this.phase = phase;
     this.onPhase(phase);
   }
+}
+
+/** Resolves to false if `promise` takes longer than `ms`. */
+function withTimeout(promise: Promise<void>, ms: number): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => resolve(false), ms);
+    promise.then(() => resolve(true), reject).finally(() => clearTimeout(timer));
+  });
 }

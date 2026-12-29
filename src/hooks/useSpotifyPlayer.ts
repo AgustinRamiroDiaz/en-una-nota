@@ -30,6 +30,8 @@ interface UseSpotifyPlayerReturn {
 const PLAYER_REQUEST_RETRIES = 2;
 const RETRY_FALLBACK_MS = 1000;
 const RETRY_MAX_MS = 5000;
+// Covers every retry of the play request.
+const PLAY_REQUEST_TIMEOUT_MS = 15000;
 
 // The player endpoints answer 429 when rate limited and transient 5xx when the
 // device is briefly unreachable. Retry-After is only readable if Spotify exposes
@@ -56,7 +58,6 @@ export function useSpotifyPlayer(accessToken: string | null): UseSpotifyPlayerRe
   const [playerName, setPlayerName] = useState('');
   const [isExactTiming, setIsExactTiming] = useState(false);
   const gateRef = useRef<TabAudioGate | null>(null);
-  const playbackRef = useRef<PlaybackController | null>(null);
 
   // Initialize the Spotify Player
   useEffect(() => {
@@ -142,10 +143,8 @@ export function useSpotifyPlayer(accessToken: string | null): UseSpotifyPlayerRe
       // Connect to the player
       spotifyPlayer.connect();
 
-      controller = new PlaybackController(spotifyPlayer, (phase) => setIsPaused(phase === 'idle'));
-      controller.gate = gateRef.current;
+      controller = new PlaybackController(spotifyPlayer, () => gateRef.current, (phase) => setIsPaused(phase === 'idle'));
       setIsPaused(true);
-      playbackRef.current = controller;
       setPlayback(controller);
     };
 
@@ -183,7 +182,6 @@ export function useSpotifyPlayer(accessToken: string | null): UseSpotifyPlayerRe
   const startExactTiming = useCallback(async (windowMessage: string): Promise<void> => {
     const setGate = (gate: TabAudioGate | null) => {
       gateRef.current = gate;
-      if (playbackRef.current) playbackRef.current.gate = gate;
       setIsExactTiming(gate !== null);
     };
     setGate(await openTabAudioGate(windowMessage, () => setGate(null)));
@@ -282,7 +280,7 @@ export function useSpotifyPlayer(accessToken: string | null): UseSpotifyPlayerRe
       }
 
       // Then play the playlist
-      await playback.snippet(durationMs, async () => {
+      await playback.playRemote(durationMs, async () => {
         const response = await fetchWithRetry(`https://api.spotify.com/v1/me/player/play?device_id=${deviceId}`, {
           method: 'PUT',
           headers: {
@@ -291,11 +289,12 @@ export function useSpotifyPlayer(accessToken: string | null): UseSpotifyPlayerRe
           },
           body: JSON.stringify({
             context_uri: playlistUri
-          })
+          }),
+          signal: AbortSignal.timeout(PLAY_REQUEST_TIMEOUT_MS)
         });
 
         if (!response.ok && response.status !== 204) {
-          console.error('Play request failed:', response.status);
+          throw new Error(`Play request failed: ${response.status}`);
         }
       });
     } catch (error) {

@@ -26,6 +26,7 @@ interface SpotifyPlayer {
   seek(positionMs: number): Promise<void>;
   resume(): Promise<void>;
   pause(): Promise<void>;
+  getCurrentState(): Promise<SpotifyPlayerState | null>;
   setVolume(volume: number): Promise<void>;
   addListener(event: 'ready', callback: (state: { device_id: string }) => void): void;
   addListener(event: 'not_ready', callback: (state: { device_id: string }) => void): void;

@@ -30,8 +30,8 @@ export interface TabAudioGate {
   shut(): void;
   /**
    * Resolves to true once previous audio has drained and the gate is waiting for
-   * the snippet, or to false if another call replaced this one. `onEnd` runs when
-   * the snippet has played, or when the gate closes before that. The gate closes
+   * the snippet, or to false if another call replaced this one or the gate closed.
+   * After true, `onEnd` runs when the snippet has played or the gate closes. The gate closes
    * itself if the snippet is never heard.
    */
   arm(durationMs: number, onEnd: () => void): Promise<boolean>;
@@ -118,8 +118,8 @@ export async function openTabAudioGate(message: string, onClosed: () => void): P
       if (closed) return;
       closed = true;
       clearTimeout(deadline);
-      settleArm?.(false);
-      endSnippet?.();
+      if (settleArm) settleArm(false);
+      else endSnippet?.();
       release();
       onClosed();
     };
