@@ -371,6 +371,12 @@ function Dashboard(): React.ReactElement {
         </section>
       )}
 
+      {isReady && !isTabAudioGateSupported() && (
+        <section className="exact-timing nb-card">
+          <p>{t('exactTimingUnsupported')}</p>
+        </section>
+      )}
+
       {isReady && !currentTrack && (
         <section className="empty-card nb-card">
           <h2>{t('emptyTitle')}</h2>

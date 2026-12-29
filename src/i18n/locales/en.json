@@ -29,6 +29,7 @@
   "premiumNote": "Needs a Spotify Premium account for playback.",
   "exactTiming": "Exact timing",
   "exactTimingHint": "For exact snippet lengths, share this tab with its audio and keep the small window open.",
+  "exactTimingUnsupported": "For exact snippet lengths, open the game in Chrome on a computer.",
   "exactTimingFailed": "Couldn't get this tab's sound. Try again and leave tab audio on when sharing.",
   "exactTimingWindow": "The game's sound comes from this window. Keep it open."
 }

@@ -29,6 +29,7 @@
   "premiumNote": "Necesitas una cuenta de Spotify Premium para reproducir.",
   "exactTiming": "Tiempo exacto",
   "exactTimingHint": "Para fragmentos de duración exacta, compartí esta pestaña con su audio y dejá abierta la ventanita.",
+  "exactTimingUnsupported": "Para fragmentos de duración exacta, abrí el juego en Chrome desde una computadora.",
   "exactTimingFailed": "No se pudo obtener el sonido de esta pestaña. Probá de nuevo y dejá activado el audio al compartir.",
   "exactTimingWindow": "El sonido del juego sale de esta ventana. Dejala abierta."
 }

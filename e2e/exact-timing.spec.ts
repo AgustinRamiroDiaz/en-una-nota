@@ -151,3 +151,12 @@ test('a capture that stays silent is given up on, and the song paused', async ({
   expect(await fake.isPlaying()).toBe(false);
   await expect(exactTiming(page)).toHaveAttribute('aria-pressed', 'false');
 });
+
+test('browsers without exact timing are pointed to Chrome', async ({ page }) => {
+  await page.addInitScript(() => delete (window as any).documentPictureInPicture);
+  await setupFakeSpotify(page);
+  await page.goto('/');
+
+  await expect(page.getByText('open the game in Chrome on a computer')).toBeVisible();
+  await expect(exactTiming(page)).toHaveCount(0);
+});
