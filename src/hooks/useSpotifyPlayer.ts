@@ -5,25 +5,19 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { getRandomAnimalName } from '../utils/animalNames';
-import { SnippetController } from '../utils/snippetTimer';
+import { PlaybackController } from '../utils/playback';
 import { openTabAudioGate, TabAudioGate } from '../utils/tabAudioGate';
 import type { SpotifyPlayer, SpotifyTrackInfo, PlaylistSearchResult } from '../types/spotify.d';
 
 interface UseSpotifyPlayerReturn {
-  player: SpotifyPlayer | null;
-  deviceId: string | null;
   isReady: boolean;
   isPaused: boolean;
   currentTrack: SpotifyTrackInfo | null;
   position: number;
   duration: number;
   playerName: string;
-  playTrack: (trackUri: string) => Promise<void>;
   togglePlay: () => void;
-  nextTrack: () => void;
-  previousTrack: () => void;
   seek: (positionMs: number) => void;
-  setVolume: (volume: number) => void;
   playNextAndPause: (durationMs: number) => void;
   replayAndPause: (durationMs: number) => void;
   searchPlaylists: (query: string) => Promise<PlaylistSearchResult[]>;
@@ -36,6 +30,8 @@ interface UseSpotifyPlayerReturn {
 const PLAYER_REQUEST_RETRIES = 2;
 const RETRY_FALLBACK_MS = 1000;
 const RETRY_MAX_MS = 5000;
+// Covers every retry of the play request.
+const PLAY_REQUEST_TIMEOUT_MS = 15000;
 
 // The player endpoints answer 429 when rate limited and transient 5xx when the
 // device is briefly unreachable. Retry-After is only readable if Spotify exposes
@@ -52,7 +48,7 @@ async function fetchWithRetry(url: string, init: RequestInit, retries = PLAYER_R
 }
 
 export function useSpotifyPlayer(accessToken: string | null): UseSpotifyPlayerReturn {
-  const [player, setPlayer] = useState<SpotifyPlayer | null>(null);
+  const [playback, setPlayback] = useState<PlaybackController | null>(null);
   const [deviceId, setDeviceId] = useState<string | null>(null);
   const [isReady, setIsReady] = useState(false);
   const [isPaused, setIsPaused] = useState(true);
@@ -60,16 +56,15 @@ export function useSpotifyPlayer(accessToken: string | null): UseSpotifyPlayerRe
   const [position, setPosition] = useState(0);
   const [duration, setDuration] = useState(0);
   const [playerName, setPlayerName] = useState('');
-  const [snippet] = useState(() => new SnippetController());
   const [isExactTiming, setIsExactTiming] = useState(false);
   const gateRef = useRef<TabAudioGate | null>(null);
-  const snippetRequestRef = useRef(0);
 
   // Initialize the Spotify Player
   useEffect(() => {
     if (!accessToken) return;
 
     let spotifyPlayer: SpotifyPlayer | null = null;
+    let controller: PlaybackController | null = null;
 
     const initializePlayer = () => {
       const animalName = getRandomAnimalName();
@@ -122,13 +117,10 @@ export function useSpotifyPlayer(accessToken: string | null): UseSpotifyPlayerRe
         if (!state) return;
 
         setCurrentTrack(state.track_window.current_track);
-        setIsPaused(state.paused);
         setPosition(state.position);
         setDuration(state.duration);
 
-        if (spotifyPlayer) {
-          snippet.onState(spotifyPlayer, state);
-        }
+        controller?.onState(state);
       });
 
       // Error handling
@@ -151,7 +143,9 @@ export function useSpotifyPlayer(accessToken: string | null): UseSpotifyPlayerRe
       // Connect to the player
       spotifyPlayer.connect();
 
-      setPlayer(spotifyPlayer);
+      controller = new PlaybackController(spotifyPlayer, () => gateRef.current, (phase) => setIsPaused(phase === 'idle'));
+      setIsPaused(true);
+      setPlayback(controller);
     };
 
     // Load Spotify SDK dynamically
@@ -178,115 +172,38 @@ export function useSpotifyPlayer(accessToken: string | null): UseSpotifyPlayerRe
 
     // Cleanup
     return () => {
-      snippet.cancel();
+      controller?.dispose();
       if (spotifyPlayer) {
         spotifyPlayer.disconnect();
       }
     };
-  }, [accessToken, snippet]);
-
-  // Play a track on this device
-  const playTrack = useCallback(async (trackUri: string): Promise<void> => {
-    if (!deviceId || !accessToken) {
-      console.error('Device not ready or no access token');
-      return;
-    }
-
-    try {
-      await fetchWithRetry(`https://api.spotify.com/v1/me/player/play?device_id=${deviceId}`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${accessToken}`
-        },
-        body: JSON.stringify({
-          uris: [trackUri]
-        })
-      });
-    } catch (error) {
-      console.error('Error playing track:', error);
-    }
-  }, [deviceId, accessToken]);
+  }, [accessToken]);
 
   const startExactTiming = useCallback(async (windowMessage: string): Promise<void> => {
-    gateRef.current = await openTabAudioGate(windowMessage, () => {
-      gateRef.current = null;
-      setIsExactTiming(false);
-    });
-    setIsExactTiming(true);
+    const setGate = (gate: TabAudioGate | null) => {
+      gateRef.current = gate;
+      setIsExactTiming(gate !== null);
+    };
+    setGate(await openTabAudioGate(windowMessage, () => setGate(null)));
   }, []);
 
   const stopExactTiming = useCallback((): void => gateRef.current?.close(), []);
 
   useEffect(() => stopExactTiming, [stopExactTiming]);
 
-  // Runs `start`, which begins playback, and stops it after `durationMs`
-  const startSnippet = useCallback(async (durationMs: number, skipTrackId: string | null, start: () => Promise<void>): Promise<void> => {
-    if (!player) return;
-    const gate = gateRef.current;
-    if (gate) {
-      const request = ++snippetRequestRef.current;
-      snippet.cancel();
-      gate.shut();
-      if (currentTrack) await player.pause();
-      if (request !== snippetRequestRef.current) return;
-      if (!(await gate.arm(durationMs, () => player.pause()))) return;
-    } else {
-      snippet.arm(player, durationMs, skipTrackId);
-    }
-    await start();
-  }, [player, snippet, currentTrack]);
+  const togglePlay = useCallback((): void => playback?.toggle(), [playback]);
 
-  // Hands playback back to the user: nothing will stop it automatically
-  const cancelSnippet = useCallback((): void => {
-    snippetRequestRef.current += 1;
-    snippet.cancel();
-    gateRef.current?.open();
-  }, [snippet]);
-
-  // Toggle play/pause
-  const togglePlay = useCallback((): void => {
-    if (!player) return;
-    cancelSnippet();
-    player.togglePlay();
-  }, [player, cancelSnippet]);
-
-  // Next track
-  const nextTrack = useCallback((): void => {
-    if (!player) return;
-    player.nextTrack();
-  }, [player]);
-
-  // Previous track
-  const previousTrack = useCallback((): void => {
-    if (!player) return;
-    player.previousTrack();
-  }, [player]);
-
-  // Seek to position
-  const seek = useCallback((positionMs: number): void => {
-    if (!player) return;
-    cancelSnippet();
-    player.seek(positionMs);
-  }, [player, cancelSnippet]);
-
-  // Set volume (0-1)
-  const setVolume = useCallback((volume: number): void => {
-    if (!player) return;
-    player.setVolume(volume);
-  }, [player]);
+  const seek = useCallback((positionMs: number): void => playback?.seek(positionMs), [playback]);
 
   // Play next track and auto-pause after `durationMs`
   const playNextAndPause = useCallback((durationMs: number): void => {
-    if (!player) return;
-    startSnippet(durationMs, currentTrack?.id ?? null, () => player.nextTrack());
-  }, [player, startSnippet, currentTrack]);
+    playback?.next(durationMs);
+  }, [playback]);
 
   // Replay current track from beginning and auto-pause after `durationMs`
   const replayAndPause = useCallback((durationMs: number): void => {
-    if (!player) return;
-    startSnippet(durationMs, null, () => player.seek(0).then(() => player.resume()));
-  }, [player, startSnippet]);
+    playback?.replay(durationMs);
+  }, [playback]);
 
   // Search for playlists
   const searchPlaylists = useCallback(async (query: string): Promise<PlaylistSearchResult[]> => {
@@ -333,7 +250,7 @@ export function useSpotifyPlayer(accessToken: string | null): UseSpotifyPlayerRe
 
   // Play a playlist and start auto-pause on first track
   const playPlaylist = useCallback(async (playlistUri: string, durationMs: number, shuffle: boolean = true): Promise<void> => {
-    if (!deviceId || !accessToken) {
+    if (!playback || !deviceId || !accessToken) {
       console.error('Device not ready or no access token');
       return;
     }
@@ -363,7 +280,7 @@ export function useSpotifyPlayer(accessToken: string | null): UseSpotifyPlayerRe
       }
 
       // Then play the playlist
-      await startSnippet(durationMs, null, async () => {
+      await playback.playRemote(durationMs, async () => {
         const response = await fetchWithRetry(`https://api.spotify.com/v1/me/player/play?device_id=${deviceId}`, {
           method: 'PUT',
           headers: {
@@ -372,33 +289,28 @@ export function useSpotifyPlayer(accessToken: string | null): UseSpotifyPlayerRe
           },
           body: JSON.stringify({
             context_uri: playlistUri
-          })
+          }),
+          signal: AbortSignal.timeout(PLAY_REQUEST_TIMEOUT_MS)
         });
 
         if (!response.ok && response.status !== 204) {
-          console.error('Play request failed:', response.status);
+          throw new Error(`Play request failed: ${response.status}`);
         }
       });
     } catch (error) {
       console.error('Error playing playlist:', error);
     }
-  }, [deviceId, accessToken, startSnippet]);
+  }, [deviceId, accessToken, playback]);
 
   return {
-    player,
-    deviceId,
     isReady,
     isPaused,
     currentTrack,
     position,
     duration,
     playerName,
-    playTrack,
     togglePlay,
-    nextTrack,
-    previousTrack,
     seek,
-    setVolume,
     playNextAndPause,
     replayAndPause,
     searchPlaylists,

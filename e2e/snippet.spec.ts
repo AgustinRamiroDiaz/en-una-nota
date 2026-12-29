@@ -149,3 +149,58 @@ test('slow, rate-limited and failing Web API calls still start the snippet', asy
   expectSnippet(stretch, 1000);
   await expectStaysPaused(page, fake);
 });
+
+test('the play button does what its label says right as the snippet ends', async ({ page }) => {
+  const fake = await setupFakeSpotify(page, { previewMs: 500, sdk: { eventMs: [150, 150] } });
+  await startPlaylist(page);
+
+  const label = await page.evaluate(
+    () =>
+      new Promise<string | null>((resolve) => {
+        const poll = setInterval(() => {
+          const { audible } = (window as any).__fakeSpotify;
+          if (audible.length === 0) return;
+          clearInterval(poll);
+          const button = document.querySelector<HTMLElement>('.play-button')!;
+          resolve(button.getAttribute('aria-label'));
+          button.click();
+        }, 2);
+      })
+  );
+  await page.waitForTimeout(1000);
+
+  expect(await fake.isPlaying()).toBe(label === 'Play');
+  await expect(playButton(page)).toHaveAccessibleName(label === 'Play' ? 'Pause' : 'Play');
+});
+
+test('next pressed while the previous snippet is being paused still plays the new song', async ({ page }) => {
+  const fake = await setupFakeSpotify(page, { previewMs: 500, sdk: { pauseMs: [250, 250] } });
+  await startPlaylist(page);
+  await page.waitForFunction(() => (window as any).__fakeSpotify.commands.some((c: any) => c.name === 'pause'));
+  await page.getByRole('button', { name: 'Next' }).click();
+
+  const [first, second] = await fake.waitForStretches(2, 5000);
+  expect(second.trackId).not.toBe(first.trackId);
+  expect(second.ms).toBeGreaterThan(400);
+});
+
+test('pausing from another device updates the play button', async ({ page }) => {
+  const fake = await setupFakeSpotify(page, { previewMs: 500 });
+  await startPlaylist(page);
+  await fake.waitForStretches(1);
+  await expect(playButton(page)).toHaveAccessibleName('Play');
+  await playButton(page).click();
+  await expect.poll(() => fake.isPlaying()).toBe(true);
+  await page.waitForTimeout(1500);
+
+  await page.evaluate(() => new (window as any).Spotify.Player({ getOAuthToken: () => {} }).pause());
+  await expect(playButton(page)).toHaveAccessibleName('Play');
+});
+
+test('the search closes as soon as a playlist is picked', async ({ page }) => {
+  const fake = await setupFakeSpotify(page, { deviceMs: [2000, 2000] });
+  await startPlaylist(page);
+  await expect(page.locator('.search-overlay')).toHaveCount(0, { timeout: 1000 });
+  expect(await fake.isPlaying()).toBe(false);
+  await fake.waitForStretches(1);
+});
