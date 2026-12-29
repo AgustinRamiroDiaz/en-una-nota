@@ -24,10 +24,10 @@ interface UseSpotifyPlayerReturn {
   previousTrack: () => void;
   seek: (positionMs: number) => void;
   setVolume: (volume: number) => void;
-  playNextAndPause: () => void;
-  replayAndPause: () => void;
+  playNextAndPause: (durationMs: number) => void;
+  replayAndPause: (durationMs: number) => void;
   searchPlaylists: (query: string) => Promise<PlaylistSearchResult[]>;
-  playPlaylist: (playlistUri: string, shuffle?: boolean) => Promise<void>;
+  playPlaylist: (playlistUri: string, durationMs: number, shuffle?: boolean) => Promise<void>;
   isExactTiming: boolean;
   startExactTiming: (windowMessage: string) => Promise<void>;
   stopExactTiming: () => void;
@@ -51,7 +51,7 @@ async function fetchWithRetry(url: string, init: RequestInit, retries = PLAYER_R
   return fetchWithRetry(url, init, retries - 1);
 }
 
-export function useSpotifyPlayer(accessToken: string | null, autoPauseDuration: number = 200): UseSpotifyPlayerReturn {
+export function useSpotifyPlayer(accessToken: string | null): UseSpotifyPlayerReturn {
   const [player, setPlayer] = useState<SpotifyPlayer | null>(null);
   const [deviceId, setDeviceId] = useState<string | null>(null);
   const [isReady, setIsReady] = useState(false);
@@ -61,15 +61,9 @@ export function useSpotifyPlayer(accessToken: string | null, autoPauseDuration: 
   const [duration, setDuration] = useState(0);
   const [playerName, setPlayerName] = useState('');
   const [snippet] = useState(() => new SnippetController());
-  const autoPauseDurationRef = useRef(autoPauseDuration);
   const [isExactTiming, setIsExactTiming] = useState(false);
   const gateRef = useRef<TabAudioGate | null>(null);
   const snippetRequestRef = useRef(0);
-
-  // Update the duration ref when it changes
-  useEffect(() => {
-    autoPauseDurationRef.current = autoPauseDuration;
-  }, [autoPauseDuration]);
 
   // Initialize the Spotify Player
   useEffect(() => {
@@ -226,8 +220,8 @@ export function useSpotifyPlayer(accessToken: string | null, autoPauseDuration: 
 
   useEffect(() => stopExactTiming, [stopExactTiming]);
 
-  // Runs `start`, which begins playback, and stops it after the configured duration
-  const startSnippet = useCallback(async (skipTrackId: string | null, start: () => Promise<void>): Promise<void> => {
+  // Runs `start`, which begins playback, and stops it after `durationMs`
+  const startSnippet = useCallback(async (durationMs: number, skipTrackId: string | null, start: () => Promise<void>): Promise<void> => {
     if (!player) return;
     const gate = gateRef.current;
     if (gate) {
@@ -236,9 +230,9 @@ export function useSpotifyPlayer(accessToken: string | null, autoPauseDuration: 
       gate.shut();
       if (currentTrack) await player.pause();
       if (request !== snippetRequestRef.current) return;
-      if (!(await gate.arm(autoPauseDurationRef.current, () => player.pause()))) return;
+      if (!(await gate.arm(durationMs, () => player.pause()))) return;
     } else {
-      snippet.arm(player, autoPauseDurationRef.current, skipTrackId);
+      snippet.arm(player, durationMs, skipTrackId);
     }
     await start();
   }, [player, snippet, currentTrack]);
@@ -282,16 +276,16 @@ export function useSpotifyPlayer(accessToken: string | null, autoPauseDuration: 
     player.setVolume(volume);
   }, [player]);
 
-  // Play next track and auto-pause after configured duration
-  const playNextAndPause = useCallback((): void => {
+  // Play next track and auto-pause after `durationMs`
+  const playNextAndPause = useCallback((durationMs: number): void => {
     if (!player) return;
-    startSnippet(currentTrack?.id ?? null, () => player.nextTrack());
+    startSnippet(durationMs, currentTrack?.id ?? null, () => player.nextTrack());
   }, [player, startSnippet, currentTrack]);
 
-  // Replay current track from beginning and auto-pause after configured duration
-  const replayAndPause = useCallback((): void => {
+  // Replay current track from beginning and auto-pause after `durationMs`
+  const replayAndPause = useCallback((durationMs: number): void => {
     if (!player) return;
-    startSnippet(null, () => player.seek(0).then(() => player.resume()));
+    startSnippet(durationMs, null, () => player.seek(0).then(() => player.resume()));
   }, [player, startSnippet]);
 
   // Search for playlists
@@ -338,7 +332,7 @@ export function useSpotifyPlayer(accessToken: string | null, autoPauseDuration: 
   }, [accessToken]);
 
   // Play a playlist and start auto-pause on first track
-  const playPlaylist = useCallback(async (playlistUri: string, shuffle: boolean = true): Promise<void> => {
+  const playPlaylist = useCallback(async (playlistUri: string, durationMs: number, shuffle: boolean = true): Promise<void> => {
     if (!deviceId || !accessToken) {
       console.error('Device not ready or no access token');
       return;
@@ -369,7 +363,7 @@ export function useSpotifyPlayer(accessToken: string | null, autoPauseDuration: 
       }
 
       // Then play the playlist
-      await startSnippet(null, async () => {
+      await startSnippet(durationMs, null, async () => {
         const response = await fetchWithRetry(`https://api.spotify.com/v1/me/player/play?device_id=${deviceId}`, {
           method: 'PUT',
           headers: {

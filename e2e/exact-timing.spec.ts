@@ -90,7 +90,7 @@ test('snippets are cut to the exact length however late Spotify pauses', async (
   await pickPlaylist(page);
   await fake.waitForStretches(1);
 
-  await page.getByRole('button', { name: 'Replay' }).click();
+  await page.getByRole('button', { name: '+100%' }).click();
   await fake.waitForStretches(2);
   await page.getByRole('button', { name: 'Next' }).click();
   const played = await fake.waitForStretches(3);
@@ -100,7 +100,7 @@ test('snippets are cut to the exact length however late Spotify pauses', async (
   const heard = await speakers();
   expect(heard).toHaveLength(3);
   expectHeard(heard[0], 500, 1);
-  expectHeard(heard[1], 500, 1);
+  expectHeard(heard[1], 1000, 1);
   expectHeard(heard[2], 500, 2);
 });
 

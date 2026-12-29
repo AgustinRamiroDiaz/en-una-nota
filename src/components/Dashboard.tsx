@@ -57,7 +57,7 @@ function Dashboard(): React.ReactElement {
     isExactTiming,
     startExactTiming,
     stopExactTiming,
-  } = useSpotifyPlayer(accessToken, currentPreviewDuration);
+  } = useSpotifyPlayer(accessToken);
 
   // Fetch user profile on mount
   useEffect(() => {
@@ -193,7 +193,7 @@ function Dashboard(): React.ReactElement {
 
   // Handle playlist selection from search results
   const handleSelectPlaylist = async (playlist: PlaylistSearchResult): Promise<void> => {
-    await playPlaylist(playlist.uri);
+    await playPlaylist(playlist.uri, defaultPreviewDuration);
     setPlaylistName(playlist.name);
     setSearchResults([]);
     setSearchQuery('');
@@ -511,10 +511,9 @@ function Dashboard(): React.ReactElement {
                 key={percent}
                 className={`nb-btn ${percent === 0 ? 'nb-btn--green' : ''}`}
                 onClick={() => {
-                  if (percent > 0) {
-                    setCurrentPreviewDuration(prev => Math.round(prev * (1 + percent / 100)));
-                  }
-                  replayAndPause();
+                  const duration = Math.round(currentPreviewDuration * (1 + percent / 100));
+                  setCurrentPreviewDuration(duration);
+                  replayAndPause(duration);
                 }}
               >
                 {percent === 0 ? t('replay') : `+${percent}%`}
@@ -538,7 +537,7 @@ function Dashboard(): React.ReactElement {
               {isPaused ? <PlayIcon /> : <PauseIcon />}
             </button>
             <button
-              onClick={playNextAndPause}
+              onClick={() => playNextAndPause(defaultPreviewDuration)}
               className="nb-btn nb-btn--blue"
             >
               {t('next')}
