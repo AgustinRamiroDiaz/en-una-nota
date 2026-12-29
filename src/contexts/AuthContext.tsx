@@ -3,7 +3,7 @@
  * Manages Spotify OAuth authentication state and token management
  */
 
-import React, { createContext, useCallback, useContext, useMemo, useState, ReactNode } from 'react';
+import React, { createContext, useCallback, useMemo, useState, ReactNode, use } from 'react';
 import { generateRandomString, generateCodeChallenge } from '../utils/pkce';
 import { getAuthorizationUrl, exchangeCodeForToken, REQUIRED_SCOPES } from '../utils/spotify';
 
@@ -136,14 +136,14 @@ export function AuthProvider({ children }: AuthProviderProps): React.ReactElemen
     [accessToken, isLoading, login, logout, handleCallback]
   );
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return <AuthContext value={value}>{children}</AuthContext>;
 }
 
 /**
  * Hook to use the auth context
  */
 export function useAuth(): AuthContextValue {
-  const context = useContext(AuthContext);
+  const context = use(AuthContext);
   if (!context) {
     throw new Error('useAuth must be used within an AuthProvider');
   }
