@@ -51,6 +51,10 @@ describe('decideSnippetStop', () => {
   it('stops at once when the first event arrives after the target', () => {
     const state = makeState({ position: 0, timestamp: 1000 });
     expect(decideSnippetStop({ ...target, armedAt: 900 }, state, 2100, 0)).toEqual({ kind: 'schedule', delayMs: 0 });
+  });
+
+  it('ignores an event from before the snippet was armed', () => {
+    const state = makeState({ position: 0, timestamp: 1000 });
     expect(decideSnippetStop({ ...target, armedAt: 1050 }, state, 2100, 0)).toEqual({ kind: 'ignore' });
   });
 

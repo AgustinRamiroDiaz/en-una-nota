@@ -79,6 +79,7 @@ export function useSpotifyPlayer(getAccessToken: () => Promise<string>): UseSpot
         console.log('Ready with Device ID', device_id);
         setDeviceId(device_id);
         setIsReady(true);
+        setPlayerError(null);
 
         // Transfer playback to this device
         getAccessToken().then((token) => transferPlayback(token, device_id)).catch((error: unknown) => {
@@ -90,13 +91,16 @@ export function useSpotifyPlayer(getAccessToken: () => Promise<string>): UseSpot
       spotifyPlayer.addListener('not_ready', ({ device_id }) => {
         console.log('Device ID has gone offline', device_id);
         setIsReady(false);
+        setPlayerError(null);
+        lastStateRef.current = null;
       });
 
       // Player state changed
       spotifyPlayer.addListener('player_state_changed', (state) => {
+        // Null when playback moves to another device
+        lastStateRef.current = state;
         if (!state) return;
 
-        lastStateRef.current = state;
         setCurrentTrack(state.track_window.current_track);
         setPosition(state.position);
         setDuration(state.duration);
@@ -211,15 +215,17 @@ export function useSpotifyPlayer(getAccessToken: () => Promise<string>): UseSpot
       return;
     }
 
+    let accessToken = '';
     const prepare = async () => {
-      const accessToken = await getAccessToken();
+      // Before the snippet is armed: a slow renewal must not use up its deadline.
+      accessToken = await getAccessToken();
       // Playing still works if these fail.
       await transferPlayback(accessToken, deviceId).catch((error: unknown) => { console.error('Error transferring playback:', error); });
       if (shuffle) {
         await enableShuffle(accessToken, deviceId).catch((error: unknown) => { console.error('Error enabling shuffle:', error); });
       }
     };
-    await playback.playRemote(durationMs, prepare, async () => startPlaylist(await getAccessToken(), deviceId, playlistUri));
+    await playback.playRemote(durationMs, prepare, () => startPlaylist(accessToken, deviceId, playlistUri));
   }, [deviceId, getAccessToken, playback]);
 
   return {

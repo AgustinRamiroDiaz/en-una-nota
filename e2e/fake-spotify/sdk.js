@@ -31,6 +31,7 @@
     reportLoading: true,
     staleEventOnSkip: true,
     accountError: false, // the account has no Premium: the player never gets ready
+    connectFails: false,
     tone: false, // play a sine per track at 500 Hz × its number while audio is audible
     ...window.__fakeSpotifyConfig,
   };
@@ -265,6 +266,7 @@
 
     async connect() {
       await new Promise((resolve) => this.options.getOAuthToken(resolve));
+      if (config.connectFails) return false;
       if (config.accountError) {
         later(config.connectMs, () => dispatch('account_error', { message: 'Premium required' }));
         return true;

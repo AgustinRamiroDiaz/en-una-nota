@@ -3,9 +3,9 @@
  * Manages Spotify OAuth authentication state and token management
  */
 
-import React, { createContext, useCallback, useMemo, useState, ReactNode, use } from 'react';
+import React, { createContext, useCallback, useEffect, useMemo, useState, ReactNode, use } from 'react';
 import { generateRandomString, generateCodeChallenge } from '../utils/pkce';
-import { getAuthorizationUrl, exchangeCodeForToken, refreshAccessToken, REQUIRED_SCOPES, TokenResponse } from '../utils/spotify';
+import { getAuthorizationUrl, exchangeCodeForToken, refreshAccessToken, REQUIRED_SCOPES, SessionExpiredError, TokenResponse } from '../utils/spotify';
 
 interface AuthContextValue {
   isAuthenticated: boolean;
@@ -25,6 +25,8 @@ interface AuthProviderProps {
 
 // Renew this long before the token expires, so that it is still valid when it reaches Spotify.
 const EXPIRY_MARGIN_MS = 60_000;
+// Changes on every login, and not when the token is renewed.
+const SESSION_ID_KEY = 'spotify_session_id';
 
 function saveSession(token: TokenResponse): void {
   localStorage.setItem('spotify_access_token', token.access_token);
@@ -39,6 +41,7 @@ function clearSession(): void {
   localStorage.removeItem('spotify_expires_at');
   localStorage.removeItem('spotify_scopes');
   localStorage.removeItem('spotify_refresh_token');
+  localStorage.removeItem(SESSION_ID_KEY);
 }
 
 function readValidToken(): string | null {
@@ -58,14 +61,26 @@ function hasStoredSession(): boolean {
   return false;
 }
 
-/** Returns null if the session is over. */
-async function renewToken(): Promise<string | null> {
+/** Throws SessionExpiredError, and clears the session, if it is over. */
+async function renewToken(): Promise<string> {
+  // Another tab may have renewed it while this one waited for its turn
+  const validToken = readValidToken();
+  if (validToken !== null) return validToken;
+
   const refreshToken = localStorage.getItem('spotify_refresh_token');
-  const renewed = refreshToken ? await refreshAccessToken(refreshToken) : null;
-  // The user may have logged out meanwhile
-  if (!renewed || localStorage.getItem('spotify_refresh_token') !== refreshToken) return null;
-  saveSession(renewed);
-  return renewed.access_token;
+  // A login or logout during the request replaces the session, which must be left alone
+  const isSameSession = () => localStorage.getItem('spotify_refresh_token') === refreshToken;
+  try {
+    if (!refreshToken) throw new SessionExpiredError();
+    const renewed = await refreshAccessToken(refreshToken);
+    if (isSameSession()) saveSession(renewed);
+  } catch (error) {
+    if (!(error instanceof SessionExpiredError)) throw error;
+    if (isSameSession()) clearSession();
+  }
+  const token = readValidToken();
+  if (token === null) throw new SessionExpiredError();
+  return token;
 }
 
 export function AuthProvider({ children }: AuthProviderProps): React.ReactElement {
@@ -118,6 +133,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.ReactElemen
       const tokenData = await exchangeCodeForToken(code, codeVerifier);
 
       saveSession(tokenData);
+      localStorage.setItem(SESSION_ID_KEY, crypto.randomUUID());
       setIsAuthenticated(true);
 
       // Clean up code verifier from localStorage
@@ -149,11 +165,23 @@ export function AuthProvider({ children }: AuthProviderProps): React.ReactElemen
 
   const getAccessToken = useCallback(async (): Promise<string> => {
     // Spotify replaces the refresh token on use, so only one caller, in any tab, may renew at a time
-    const token = await navigator.locks.request('spotify-token', async () => readValidToken() ?? (await renewToken()));
-    if (token !== null) return token;
-    logout();
-    throw new Error('The Spotify session is over');
-  }, [logout]);
+    try {
+      return readValidToken() ?? (await navigator.locks.request('spotify-token', renewToken));
+    } catch (error) {
+      if (error instanceof SessionExpiredError) setIsAuthenticated(false);
+      throw error;
+    }
+  }, []);
+
+  // The player and profile on screen belong to the session this tab started with
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === SESSION_ID_KEY) window.location.reload();
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => { window.removeEventListener('storage', handleStorage); };
+  }, [isAuthenticated]);
 
   const value = useMemo<AuthContextValue>(
     () => ({ isAuthenticated, isLoading, login, logout, handleCallback, getAccessToken }),

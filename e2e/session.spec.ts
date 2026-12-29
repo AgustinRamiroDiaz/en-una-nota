@@ -50,3 +50,43 @@ test('an account without Premium is told so', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('alert')).toContainText('Spotify Premium');
 });
+
+test('a player that cannot connect says so', async ({ page }) => {
+  await setupFakeSpotify(page, { sdk: { connectFails: true } });
+  await page.goto('/');
+  await expect(page.getByRole('alert')).toContainText('could not start');
+});
+
+test('logging out during a renewal does not bring the session back', async ({ page }) => {
+  await setupFakeSpotify(page);
+  let finishRenewal: () => void = () => undefined;
+  const renewal = new Promise<void>((resolve) => { finishRenewal = resolve; });
+  await page.route('https://accounts.spotify.com/api/token', async (route) => {
+    await renewal;
+    await route.fulfill({ headers: CORS, json: { access_token: 'token-2', expires_in: 3600, refresh_token: 'refresh-2' } });
+  });
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Pick a playlist' })).toBeVisible();
+  await page.evaluate(() => { localStorage.setItem('spotify_refresh_token', 'refresh-1'); });
+  await expireToken(page);
+  const request = page.waitForRequest('https://accounts.spotify.com/api/token');
+  await search(page);
+  await request;
+  await page.evaluate(() => { ['access_token', 'expires_at', 'scopes', 'refresh_token'].forEach((key) => { localStorage.removeItem(`spotify_${key}`); }); });
+  const response = page.waitForResponse('https://accounts.spotify.com/api/token');
+  finishRenewal();
+  await response;
+  await expect(page.locator('.login-button')).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem('spotify_refresh_token'))).toBeNull();
+});
+
+test('a login in another tab reloads this one', async ({ page, context }) => {
+  await setupFakeSpotify(page);
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Pick a playlist' })).toBeVisible();
+  const other = await context.newPage();
+  await other.goto('/robots.txt');
+  const reload = page.waitForEvent('load');
+  await other.evaluate(() => { localStorage.setItem('spotify_session_id', 'another'); });
+  await reload;
+});

@@ -22,8 +22,8 @@ function setup() {
   return { log, finish, player, setGate, onPhase, playback: new PlaybackController(player as unknown as SpotifyPlayer, () => gate, onPhase) };
 }
 
-const state = (paused: boolean) =>
-  ({ paused, position: 0, track_window: { current_track: { id: 'a' } } }) as unknown as SpotifyPlayerState;
+const state = (paused: boolean, id = 'a') =>
+  ({ paused, position: 0, track_window: { current_track: { id } } }) as unknown as SpotifyPlayerState;
 
 beforeEach(() => {
   jest.useFakeTimers();
@@ -42,6 +42,24 @@ it('sends commands one at a time, in the order they were pressed', async () => {
   finish.next();
   await flush();
   expect(log).toEqual(['next', 'pause']);
+});
+
+it('plays on from a snippet, but not while the next song is loading', async () => {
+  const { log, finish, onPhase, playback } = setup();
+  playback.onState(state(true, 'a'));
+  void playback.next(5000);
+  playback.play();
+  await flush();
+  finish.next();
+  await flush();
+  playback.play();
+  expect(onPhase).toHaveBeenLastCalledWith('snippet');
+
+  playback.onState(state(false, 'b'));
+  playback.play();
+  await flush();
+  expect(onPhase).toHaveBeenLastCalledWith('free');
+  expect(log).toEqual(['next', 'resume']);
 });
 
 it('follows Spotify only when a mismatch outlasts the settling delay', async () => {
