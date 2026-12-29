@@ -1,6 +1,8 @@
 {
   "appName": "En Una Nota",
   "initializing": "Initializing Spotify Player...",
+  "noPremium": "Playing music here needs Spotify Premium. Log out to use another account.",
+  "failed": "The Spotify player could not start. Reload the page to try again.",
   "searchPlaylist": "Search Playlist",
   "searchPlaceholder": "Search playlist...",
   "searchHint": "Type at least 3 characters",

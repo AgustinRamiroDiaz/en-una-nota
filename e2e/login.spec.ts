@@ -14,7 +14,7 @@ const s256 = (verifier: string) => createHash('sha256').update(verifier).digest(
  * Stands in for Spotify: /authorize redirects straight back with a code, and
  * /api/token only succeeds if the verifier matches the challenge sent to /authorize.
  */
-async function mockSpotify(context: BrowserContext) {
+async function mockSpotify(context: BrowserContext, callbackPath = '/') {
   let codeChallenge: string | null = null;
   let receivedVerifier: string | null = null;
 
@@ -23,7 +23,7 @@ async function mockSpotify(context: BrowserContext) {
     codeChallenge = params.get('code_challenge');
     return route.fulfill({
       status: 302,
-      headers: { location: `${params.get('redirect_uri')}/?code=e2e-code` },
+      headers: { location: `${params.get('redirect_uri')}${callbackPath}?code=e2e-code` },
     });
   });
 
@@ -81,3 +81,11 @@ for (const start of ['127.0.0.1', 'localhost']) {
     expect(await page.evaluate(() => localStorage.getItem('pkce_code_verifier'))).toBeNull();
   });
 }
+
+test('login keeps the path the app is served from', async ({ page, context }) => {
+  await mockSpotify(context, '/en-una-nota/');
+  await page.goto('/');
+  await page.locator('.login-button').click();
+  await expect(page.locator('.topbar')).toBeVisible();
+  await expect(page).toHaveURL(`${ORIGIN}/en-una-nota/`);
+});

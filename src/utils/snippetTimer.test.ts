@@ -32,7 +32,7 @@ describe('livePosition', () => {
 });
 
 describe('decideSnippetStop', () => {
-  const target = { stopAt: 1000, skipTrackId: 'old', started: false };
+  const target = { stopAt: 1000, skipTrackId: 'old', armedAt: 0, started: false };
 
   it('ignores events for the track that was skipped', () => {
     expect(decideSnippetStop(target, makeState({ trackId: 'old' }), 0, 0)).toEqual({ kind: 'ignore' });
@@ -46,6 +46,12 @@ describe('decideSnippetStop', () => {
   it('schedules the remaining time minus the offset', () => {
     const state = makeState({ position: 200, timestamp: 1000 });
     expect(decideSnippetStop(target, state, 1100, 50)).toEqual({ kind: 'schedule', delayMs: 650 });
+  });
+
+  it('stops at once when the first event arrives after the target', () => {
+    const state = makeState({ position: 0, timestamp: 1000 });
+    expect(decideSnippetStop({ ...target, armedAt: 900 }, state, 2100, 0)).toEqual({ kind: 'schedule', delayMs: 0 });
+    expect(decideSnippetStop({ ...target, armedAt: 1050 }, state, 2100, 0)).toEqual({ kind: 'ignore' });
   });
 
   it('ignores a stale position past the target before the snippet starts', () => {

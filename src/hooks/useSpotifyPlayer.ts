@@ -6,18 +6,27 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { getRandomAnimalName } from '../utils/animalNames';
 import { PlaybackController } from '../utils/playback';
+import { livePosition } from '../utils/snippetTimer';
 import { enableShuffle, startPlaylist, transferPlayback } from '../utils/spotify';
 import { openTabAudioGate, TabAudioGate } from '../utils/tabAudioGate';
-import type { SpotifyPlayer, SpotifyTrackInfo } from '../types/spotify.d';
+import type { SpotifyPlayer, SpotifyPlayerState, SpotifyTrackInfo } from '../types/spotify.d';
+
+const POSITION_UPDATE_MS = 250;
+
+type PlayerError = 'noPremium' | 'failed';
 
 interface UseSpotifyPlayerReturn {
   isReady: boolean;
+  /** Why the player could not start. */
+  playerError: PlayerError | null;
   isPaused: boolean;
   currentTrack: SpotifyTrackInfo | null;
   position: number;
   duration: number;
   playerName: string;
   togglePlay: () => void;
+  /** Lets the song play on, also when a snippet was going to stop it. */
+  play: () => void;
   seek: (positionMs: number) => void;
   playNextAndPause: (durationMs: number) => void;
   replayAndPause: (durationMs: number) => void;
@@ -27,10 +36,11 @@ interface UseSpotifyPlayerReturn {
   stopExactTiming: () => void;
 }
 
-export function useSpotifyPlayer(accessToken: string | null): UseSpotifyPlayerReturn {
+export function useSpotifyPlayer(getAccessToken: () => Promise<string>): UseSpotifyPlayerReturn {
   const [playback, setPlayback] = useState<PlaybackController | null>(null);
   const [deviceId, setDeviceId] = useState<string | null>(null);
   const [isReady, setIsReady] = useState(false);
+  const [playerError, setPlayerError] = useState<PlayerError | null>(null);
   const [isPaused, setIsPaused] = useState(true);
   const [currentTrack, setCurrentTrack] = useState<SpotifyTrackInfo | null>(null);
   const [position, setPosition] = useState(0);
@@ -38,13 +48,17 @@ export function useSpotifyPlayer(accessToken: string | null): UseSpotifyPlayerRe
   const [playerName, setPlayerName] = useState('');
   const [isExactTiming, setIsExactTiming] = useState(false);
   const gateRef = useRef<TabAudioGate | null>(null);
+  const lastStateRef = useRef<SpotifyPlayerState | null>(null);
 
   // Initialize the Spotify Player
   useEffect(() => {
-    if (!accessToken) return;
-
     let spotifyPlayer: SpotifyPlayer | null = null;
     let controller: PlaybackController | null = null;
+
+    const fail = (message: string, error: unknown) => {
+      console.error(message, error);
+      setPlayerError((previous) => previous ?? 'failed');
+    };
 
     const initializePlayer = () => {
       if (!window.Spotify) return;
@@ -54,7 +68,9 @@ export function useSpotifyPlayer(accessToken: string | null): UseSpotifyPlayerRe
 
       spotifyPlayer = new window.Spotify.Player({
         name: name,
-        getOAuthToken: cb => { cb(accessToken); },
+        getOAuthToken: (cb) => {
+          getAccessToken().then(cb, (error: unknown) => { fail('No token for the player:', error); });
+        },
         volume: 0.5
       });
 
@@ -65,7 +81,7 @@ export function useSpotifyPlayer(accessToken: string | null): UseSpotifyPlayerRe
         setIsReady(true);
 
         // Transfer playback to this device
-        transferPlayback(accessToken, device_id).catch((error: unknown) => {
+        getAccessToken().then((token) => transferPlayback(token, device_id)).catch((error: unknown) => {
           console.log('Playback not transferred, normal without a previous session:', error);
         });
       });
@@ -80,6 +96,7 @@ export function useSpotifyPlayer(accessToken: string | null): UseSpotifyPlayerRe
       spotifyPlayer.addListener('player_state_changed', (state) => {
         if (!state) return;
 
+        lastStateRef.current = state;
         setCurrentTrack(state.track_window.current_track);
         setPosition(state.position);
         setDuration(state.duration);
@@ -89,15 +106,16 @@ export function useSpotifyPlayer(accessToken: string | null): UseSpotifyPlayerRe
 
       // Error handling
       spotifyPlayer.addListener('initialization_error', ({ message }) => {
-        console.error('Initialization Error:', message);
+        fail('Initialization Error:', message);
       });
 
       spotifyPlayer.addListener('authentication_error', ({ message }) => {
-        console.error('Authentication Error:', message);
+        fail('Authentication Error:', message);
       });
 
       spotifyPlayer.addListener('account_error', ({ message }) => {
         console.error('Account Error:', message);
+        setPlayerError('noPremium');
       });
 
       spotifyPlayer.addListener('playback_error', ({ message }) => {
@@ -105,7 +123,10 @@ export function useSpotifyPlayer(accessToken: string | null): UseSpotifyPlayerRe
       });
 
       // Connect to the player
-      spotifyPlayer.connect().catch((error: unknown) => { console.error('Could not connect to Spotify:', error); });
+      spotifyPlayer.connect().then(
+        (connected) => { if (!connected) fail('Could not connect to Spotify', ''); },
+        (error: unknown) => { fail('Could not connect to Spotify:', error); }
+      );
 
       controller = new PlaybackController(spotifyPlayer, () => gateRef.current, (phase) => { setIsPaused(phase === 'idle'); });
       setIsPaused(true);
@@ -143,7 +164,17 @@ export function useSpotifyPlayer(accessToken: string | null): UseSpotifyPlayerRe
         spotifyPlayer.disconnect();
       }
     };
-  }, [accessToken]);
+  }, [getAccessToken]);
+
+  // The SDK only reports the position when something changes
+  useEffect(() => {
+    if (isPaused) return;
+    const timer = setInterval(() => {
+      const state = lastStateRef.current;
+      if (state && !state.loading) setPosition(Math.min(livePosition(state, Date.now()), state.duration));
+    }, POSITION_UPDATE_MS);
+    return () => { clearInterval(timer); };
+  }, [isPaused]);
 
   const startExactTiming = useCallback(async (windowMessage: string): Promise<void> => {
     const setGate = (gate: TabAudioGate | null) => {
@@ -159,6 +190,8 @@ export function useSpotifyPlayer(accessToken: string | null): UseSpotifyPlayerRe
 
   const togglePlay = useCallback((): void => playback?.toggle(), [playback]);
 
+  const play = useCallback((): void => playback?.play(), [playback]);
+
   const seek = useCallback((positionMs: number): void => playback?.seek(positionMs), [playback]);
 
   // Play next track and auto-pause after `durationMs`
@@ -173,29 +206,32 @@ export function useSpotifyPlayer(accessToken: string | null): UseSpotifyPlayerRe
 
   // Play a playlist and start auto-pause on first track
   const playPlaylist = useCallback(async (playlistUri: string, durationMs: number, shuffle = true): Promise<void> => {
-    if (!playback || !deviceId || !accessToken) {
-      console.error('Device not ready or no access token');
+    if (!playback || !deviceId) {
+      console.error('Device not ready');
       return;
     }
 
     const prepare = async () => {
+      const accessToken = await getAccessToken();
       // Playing still works if these fail.
       await transferPlayback(accessToken, deviceId).catch((error: unknown) => { console.error('Error transferring playback:', error); });
       if (shuffle) {
         await enableShuffle(accessToken, deviceId).catch((error: unknown) => { console.error('Error enabling shuffle:', error); });
       }
     };
-    await playback.playRemote(durationMs, prepare, () => startPlaylist(accessToken, deviceId, playlistUri));
-  }, [deviceId, accessToken, playback]);
+    await playback.playRemote(durationMs, prepare, async () => startPlaylist(await getAccessToken(), deviceId, playlistUri));
+  }, [deviceId, getAccessToken, playback]);
 
   return {
     isReady,
+    playerError,
     isPaused,
     currentTrack,
     position,
     duration,
     playerName,
     togglePlay,
+    play,
     seek,
     playNextAndPause,
     replayAndPause,

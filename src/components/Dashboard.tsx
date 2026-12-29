@@ -15,7 +15,7 @@ import type { SpotifyUserProfile, PlaylistSearchResult } from '../types/spotify.
 const EMPTY_SEARCH: { query: string; results: PlaylistSearchResult[] } = { query: '', results: [] };
 
 function Dashboard(): React.ReactElement {
-  const { accessToken, logout } = useAuth();
+  const { getAccessToken, logout } = useAuth();
   const { t, locale, setLocale } = useI18n();
   const envDefaultDuration = Number(process.env.REACT_APP_DEFAULT_PREVIEW_DURATION) || 1000;
   
@@ -44,12 +44,14 @@ function Dashboard(): React.ReactElement {
   // Initialize Spotify Player
   const {
     isReady,
+    playerError,
     isPaused,
     currentTrack,
     position,
     duration,
     playerName,
     togglePlay,
+    play,
     seek,
     playNextAndPause,
     replayAndPause,
@@ -57,15 +59,15 @@ function Dashboard(): React.ReactElement {
     isExactTiming,
     startExactTiming,
     stopExactTiming,
-  } = useSpotifyPlayer(accessToken);
+  } = useSpotifyPlayer(getAccessToken);
 
   // Fetch user profile on mount
   useEffect(() => {
-    if (!accessToken) return;
-    getUserProfile(accessToken)
+    getAccessToken()
+      .then(getUserProfile)
       .then(setUserProfile)
       .catch((error: unknown) => { console.error('Error fetching user profile:', error); });
-  }, [accessToken]);
+  }, [getAccessToken]);
 
   // Close profile menu when clicking outside
   useEffect(() => {
@@ -117,9 +119,7 @@ function Dashboard(): React.ReactElement {
   // Reveal all and play
   const handleRevealAll = (): void => {
     dispatch({ type: 'allRevealed' });
-    if (isPaused) {
-      togglePlay();
-    }
+    play();
   };
 
   const handleExactTiming = async (): Promise<void> => {
@@ -145,11 +145,11 @@ function Dashboard(): React.ReactElement {
 
   // Debounced auto-search when typing
   useEffect(() => {
-    if (!accessToken || !canSearch) return;
+    if (!canSearch) return;
 
     let isCurrent = true;
     const runSearch = async () => {
-      const results = await searchPlaylists(accessToken, searchQuery).catch((error: unknown) => {
+      const results = await getAccessToken().then((token) => searchPlaylists(token, searchQuery)).catch((error: unknown) => {
         console.error('Error searching playlists:', error);
         return [];
       });
@@ -161,7 +161,7 @@ function Dashboard(): React.ReactElement {
       isCurrent = false;
       clearTimeout(debounceTimer);
     };
-  }, [searchQuery, canSearch, accessToken]);
+  }, [searchQuery, canSearch, getAccessToken]);
 
   // Handle playlist selection from search results
   const handleSelectPlaylist = async (playlist: PlaylistSearchResult): Promise<void> => {
@@ -327,9 +327,9 @@ function Dashboard(): React.ReactElement {
       </header>
 
       {!isReady && (
-        <div className="status-card nb-card">
-          <span className="status-dot" />
-          {t('initializing')}
+        <div className="status-card nb-card" role={playerError ? 'alert' : undefined}>
+          {!playerError && <span className="status-dot" />}
+          {t(playerError ?? 'initializing')}
         </div>
       )}
 

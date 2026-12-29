@@ -233,3 +233,29 @@ test('a slow search does not replace newer results or fill a cleared search', as
   await page.waitForTimeout(1700);
   await expect(page.getByText('slow songs')).toHaveCount(0);
 });
+
+test('a snippet shorter than the event delay still stops', async ({ page }) => {
+  const fake = await setupFakeSpotify(page, { previewMs: 100, sdk: { eventMs: [150, 150] } });
+  await startPlaylist(page);
+  const [stretch] = await fake.waitForStretches(1);
+  expect(stretch.ms).toBeLessThan(600);
+});
+
+test('reveal all during a snippet lets the song play on', async ({ page }) => {
+  const fake = await setupFakeSpotify(page, { previewMs: 2000 });
+  await startPlaylist(page);
+  await expect.poll(() => fake.isPlaying()).toBe(true);
+  await page.getByRole('button', { name: 'Reveal All' }).click();
+  await page.waitForTimeout(3000);
+  expect(await fake.isPlaying()).toBe(true);
+  expect(await fake.audible()).toHaveLength(0);
+});
+
+test('the seek bar advances while a song plays', async ({ page }) => {
+  const fake = await setupFakeSpotify(page, { previewMs: 500, sdk: { reemitMs: [60_000, 60_000] } });
+  await startPlaylist(page);
+  await fake.waitForStretches(1);
+  await expect(playButton(page)).toHaveAccessibleName('Play');
+  await playButton(page).click();
+  await expect(page.locator('.seek-time').first()).toHaveText('0:03', { timeout: 5000 });
+});

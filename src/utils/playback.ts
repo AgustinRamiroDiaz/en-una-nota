@@ -80,15 +80,22 @@ export class PlaybackController {
   }
 
   toggle(): void {
-    this.replaceAction();
     if (this.phase === 'idle') {
-      this.dispatch('play');
-      this.getGate()?.open();
-      void this.enqueue(() => this.send(this.player.resume()));
-    } else {
-      this.dispatch('pause');
-      void this.enqueue(() => this.send(this.player.pause()));
+      this.play();
+      return;
     }
+    this.replaceAction();
+    this.dispatch('pause');
+    void this.enqueue(() => this.send(this.player.pause()));
+  }
+
+  /** Lets the song play on, also when a snippet was going to stop it. */
+  play(): void {
+    if (this.phase === 'free') return;
+    this.replaceAction();
+    this.dispatch('play');
+    this.getGate()?.open();
+    void this.enqueue(() => this.send(this.player.resume()));
   }
 
   seek(positionMs: number): void {
