@@ -3,7 +3,7 @@
  * Manages Spotify OAuth authentication state and token management
  */
 
-import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import React, { createContext, useCallback, useContext, useMemo, useState, ReactNode } from 'react';
 import { generateRandomString, generateCodeChallenge } from '../utils/pkce';
 import { getAuthorizationUrl, exchangeCodeForToken, REQUIRED_SCOPES } from '../utils/spotify';
 
@@ -14,7 +14,6 @@ interface AuthContextValue {
   login: () => Promise<void>;
   logout: () => void;
   handleCallback: (code: string) => Promise<void>;
-  isTokenValid: () => boolean;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -23,50 +22,34 @@ interface AuthProviderProps {
   children: ReactNode;
 }
 
+/** Reads the token of a previous visit, unless it can no longer be used. */
+function readStoredToken(): string | null {
+  // Don't clear anything in the middle of an OAuth callback: handleCallback deals with it
+  if (new URLSearchParams(window.location.search).get('code')) return null;
+
+  const token = localStorage.getItem('spotify_access_token');
+  const expiresAt = localStorage.getItem('spotify_expires_at');
+  if (!token || !expiresAt) return null;
+
+  const scopesMatch = localStorage.getItem('spotify_scopes') === REQUIRED_SCOPES;
+  if (Date.now() < parseInt(expiresAt, 10) && scopesMatch) return token;
+
+  // Clear the token, but preserve the code verifier
+  console.log('Token expired or scopes changed, clearing old token...');
+  localStorage.removeItem('spotify_access_token');
+  localStorage.removeItem('spotify_expires_at');
+  localStorage.removeItem('spotify_scopes');
+  return null;
+}
+
 export function AuthProvider({ children }: AuthProviderProps): React.ReactElement {
-  const [accessToken, setAccessToken] = useState<string | null>(null);
-  const [expiresAt, setExpiresAt] = useState<number | null>(null);
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [accessToken, setAccessToken] = useState(readStoredToken);
   const [isLoading, setIsLoading] = useState(false);
-
-  // Check for existing token in localStorage on mount
-  useEffect(() => {
-    // Don't clear anything if we're in the middle of an OAuth callback
-    const urlParams = new URLSearchParams(window.location.search);
-    const hasAuthCode = urlParams.get('code');
-    if (hasAuthCode) {
-      return; // Let handleCallback deal with this
-    }
-
-    const storedToken = localStorage.getItem('spotify_access_token');
-    const storedExpiresAt = localStorage.getItem('spotify_expires_at');
-    const storedScopes = localStorage.getItem('spotify_scopes');
-
-    if (storedToken && storedExpiresAt) {
-      const expirationTime = parseInt(storedExpiresAt, 10);
-
-      // Check if scopes match what we need now
-      const scopesMatch = storedScopes === REQUIRED_SCOPES;
-
-      // Check if token is still valid and has correct scopes
-      if (Date.now() < expirationTime && scopesMatch) {
-        setAccessToken(storedToken);
-        setExpiresAt(expirationTime);
-        setIsAuthenticated(true);
-      } else {
-        // Token expired or scopes changed, clear it (but preserve code verifier)
-        console.log('Token expired or scopes changed, clearing old token...');
-        localStorage.removeItem('spotify_access_token');
-        localStorage.removeItem('spotify_expires_at');
-        localStorage.removeItem('spotify_scopes');
-      }
-    }
-  }, []);
 
   /**
    * Initiates the Spotify login flow with PKCE
    */
-  const login = async (): Promise<void> => {
+  const login = useCallback(async (): Promise<void> => {
     setIsLoading(true);
     try {
       // Generate PKCE code verifier and challenge
@@ -83,12 +66,12 @@ export function AuthProvider({ children }: AuthProviderProps): React.ReactElemen
       console.error('Login failed:', error);
       setIsLoading(false);
     }
-  };
+  }, []);
 
   /**
    * Handles the OAuth callback and exchanges code for token
    */
-  const handleCallback = async (code: string): Promise<void> => {
+  const handleCallback = useCallback(async (code: string): Promise<void> => {
     // Prevent double-handling
     if (isLoading) {
       console.log('Already handling callback, skipping...');
@@ -113,8 +96,6 @@ export function AuthProvider({ children }: AuthProviderProps): React.ReactElemen
 
       // Update state
       setAccessToken(tokenData.access_token);
-      setExpiresAt(expirationTime);
-      setIsAuthenticated(true);
 
       // Store token and scopes in localStorage for persistence
       localStorage.setItem('spotify_access_token', tokenData.access_token);
@@ -132,44 +113,28 @@ export function AuthProvider({ children }: AuthProviderProps): React.ReactElemen
       // Don't call logout() here - it clears the code verifier
       // Just reset state and let user try again
       setAccessToken(null);
-      setExpiresAt(null);
-      setIsAuthenticated(false);
       // Clean up URL so user can try again
       window.history.replaceState({}, document.title, '/');
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [isLoading]);
 
   /**
    * Logs out the user and clears all stored data
    */
-  const logout = (): void => {
+  const logout = useCallback((): void => {
     setAccessToken(null);
-    setExpiresAt(null);
-    setIsAuthenticated(false);
     localStorage.removeItem('spotify_access_token');
     localStorage.removeItem('spotify_expires_at');
     localStorage.removeItem('spotify_scopes');
     localStorage.removeItem('pkce_code_verifier');
-  };
+  }, []);
 
-  /**
-   * Checks if the current token is still valid
-   */
-  const isTokenValid = (): boolean => {
-    return !!(accessToken && expiresAt && Date.now() < expiresAt);
-  };
-
-  const value: AuthContextValue = {
-    accessToken,
-    isAuthenticated,
-    isLoading,
-    login,
-    logout,
-    handleCallback,
-    isTokenValid,
-  };
+  const value = useMemo<AuthContextValue>(
+    () => ({ accessToken, isAuthenticated: accessToken !== null, isLoading, login, logout, handleCallback }),
+    [accessToken, isLoading, login, logout, handleCallback]
+  );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

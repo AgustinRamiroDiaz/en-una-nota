@@ -6,7 +6,7 @@ import Dashboard from './components/Dashboard';
 
 function App(): React.ReactElement {
   const { isAuthenticated, isLoading, handleCallback } = useAuth();
-  const hasHandledCallback = useRef(false);
+  const hasHandledCallbackRef = useRef(false);
 
   useEffect(() => {
     // Check for OAuth callback code in URL
@@ -14,9 +14,9 @@ function App(): React.ReactElement {
     const code = urlParams.get('code');
 
     // Only handle callback once (prevents double-call in StrictMode)
-    if (code && !hasHandledCallback.current) {
-      hasHandledCallback.current = true;
-      handleCallback(code);
+    if (code && !hasHandledCallbackRef.current) {
+      hasHandledCallbackRef.current = true;
+      void handleCallback(code);
     }
   }, [handleCallback]);
 

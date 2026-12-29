@@ -75,7 +75,7 @@ describe('SnippetController', () => {
     jest.useFakeTimers();
     jest.setSystemTime(10000);
     localStorage.clear();
-    jest.spyOn(console, 'debug').mockImplementation(() => {});
+    jest.spyOn(console, 'debug').mockImplementation();
   });
 
   afterEach(() => {

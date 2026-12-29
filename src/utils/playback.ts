@@ -84,10 +84,10 @@ export class PlaybackController {
     if (this.phase === 'idle') {
       this.dispatch('play');
       this.getGate()?.open();
-      this.enqueue(() => this.send(this.player.resume()));
+      void this.enqueue(() => this.send(this.player.resume()));
     } else {
       this.dispatch('pause');
-      this.enqueue(() => this.send(this.player.pause()));
+      void this.enqueue(() => this.send(this.player.pause()));
     }
   }
 
@@ -96,7 +96,7 @@ export class PlaybackController {
     this.dispatch('seek');
     if (this.phase === 'free') this.getGate()?.open();
     const seek = ++this.lastSeek;
-    this.enqueue(async () => {
+    void this.enqueue(async () => {
       if (seek !== this.lastSeek) return;
       await this.send(this.player.seek(positionMs));
       // The seek may have replaced a snippet that had not started yet.
@@ -155,7 +155,7 @@ export class PlaybackController {
         console.error('Playback failed to start:', error);
         if (isCurrent()) {
           this.replaceAction();
-          this.endSnippet();
+          void this.endSnippet();
         }
       } finally {
         this.onPlaying = null;
@@ -189,7 +189,7 @@ export class PlaybackController {
 
   private async armSnippet(durationMs: number, skipTrackId: string | null, isCurrent: () => boolean): Promise<void> {
     if (!isCurrent()) return;
-    const armed = await this.getGate()?.arm(durationMs, () => this.endSnippet());
+    const armed = await this.getGate()?.arm(durationMs, () => { void this.endSnippet(); });
     // The gate may have closed meanwhile.
     if (!armed && isCurrent()) this.timer.arm(this.stopper, durationMs, skipTrackId);
   }
@@ -227,13 +227,13 @@ export class PlaybackController {
 
   private scheduleCheck(): void {
     clearTimeout(this.checkTimer);
-    this.checkTimer = setTimeout(() => this.check(), CHECK_DELAY_MS);
+    this.checkTimer = setTimeout(() => { void this.check(); }, CHECK_DELAY_MS);
   }
 
   private async check(): Promise<void> {
     const { commandCount } = this;
     if (this.pending > 0) return;
-    const state = await this.player.getCurrentState().catch((error) => {
+    const state = await this.player.getCurrentState().catch((error: unknown) => {
       console.error('Could not read the playback state:', error);
       return null;
     });
@@ -242,7 +242,7 @@ export class PlaybackController {
     if (!state.paused) {
       if (this.phase === 'idle' && !this.pauseConfirmed) {
         // Our pause was lost. Following Spotify here would give the song away.
-        this.enqueue(() => this.send(this.player.pause()));
+        void this.enqueue(() => this.send(this.player.pause()));
         return;
       }
       if (this.phase === 'idle') this.getGate()?.open();
@@ -252,7 +252,7 @@ export class PlaybackController {
       this.pauseConfirmed = true;
     } else if (this.snippetStarted) {
       this.replaceAction();
-      this.endSnippet();
+      void this.endSnippet();
     }
   }
 
@@ -268,7 +268,7 @@ export class PlaybackController {
 /** Resolves to false if `promise` takes longer than `ms`. */
 function withTimeout(promise: Promise<void>, ms: number): Promise<boolean> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => resolve(false), ms);
-    promise.then(() => resolve(true), reject).finally(() => clearTimeout(timer));
+    const timer = setTimeout(() => { resolve(false); }, ms);
+    promise.then(() => { resolve(true); }, reject).finally(() => { clearTimeout(timer); });
   });
 }

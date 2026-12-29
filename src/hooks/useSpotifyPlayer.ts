@@ -47,6 +47,7 @@ export function useSpotifyPlayer(accessToken: string | null): UseSpotifyPlayerRe
     let controller: PlaybackController | null = null;
 
     const initializePlayer = () => {
+      if (!window.Spotify) return;
       const animalName = getRandomAnimalName();
       const name = `En una pecota ${animalName}`;
       setPlayerName(name);
@@ -58,17 +59,15 @@ export function useSpotifyPlayer(accessToken: string | null): UseSpotifyPlayerRe
       });
 
       // Ready
-      spotifyPlayer.addListener('ready', async ({ device_id }) => {
+      spotifyPlayer.addListener('ready', ({ device_id }) => {
         console.log('Ready with Device ID', device_id);
         setDeviceId(device_id);
         setIsReady(true);
 
         // Transfer playback to this device
-        try {
-          await transferPlayback(accessToken, device_id);
-        } catch (error) {
+        transferPlayback(accessToken, device_id).catch((error: unknown) => {
           console.log('Playback not transferred, normal without a previous session:', error);
-        }
+        });
       });
 
       // Not Ready
@@ -106,9 +105,9 @@ export function useSpotifyPlayer(accessToken: string | null): UseSpotifyPlayerRe
       });
 
       // Connect to the player
-      spotifyPlayer.connect();
+      spotifyPlayer.connect().catch((error: unknown) => { console.error('Could not connect to Spotify:', error); });
 
-      controller = new PlaybackController(spotifyPlayer, () => gateRef.current, (phase) => setIsPaused(phase === 'idle'));
+      controller = new PlaybackController(spotifyPlayer, () => gateRef.current, (phase) => { setIsPaused(phase === 'idle'); });
       setIsPaused(true);
       setPlayback(controller);
     };
@@ -133,6 +132,8 @@ export function useSpotifyPlayer(accessToken: string | null): UseSpotifyPlayerRe
       }
     };
 
+    // The player is an external system: creating it is what the effect is for.
+    // eslint-disable-next-line @eslint-react/set-state-in-effect
     loadSpotifySDK();
 
     // Cleanup
@@ -149,7 +150,7 @@ export function useSpotifyPlayer(accessToken: string | null): UseSpotifyPlayerRe
       gateRef.current = gate;
       setIsExactTiming(gate !== null);
     };
-    setGate(await openTabAudioGate(windowMessage, () => setGate(null)));
+    setGate(await openTabAudioGate(windowMessage, () => { setGate(null); }));
   }, []);
 
   const stopExactTiming = useCallback((): void => gateRef.current?.close(), []);
@@ -162,16 +163,16 @@ export function useSpotifyPlayer(accessToken: string | null): UseSpotifyPlayerRe
 
   // Play next track and auto-pause after `durationMs`
   const playNextAndPause = useCallback((durationMs: number): void => {
-    playback?.next(durationMs);
+    void playback?.next(durationMs);
   }, [playback]);
 
   // Replay current track from beginning and auto-pause after `durationMs`
   const replayAndPause = useCallback((durationMs: number): void => {
-    playback?.replay(durationMs);
+    void playback?.replay(durationMs);
   }, [playback]);
 
   // Play a playlist and start auto-pause on first track
-  const playPlaylist = useCallback(async (playlistUri: string, durationMs: number, shuffle: boolean = true): Promise<void> => {
+  const playPlaylist = useCallback(async (playlistUri: string, durationMs: number, shuffle = true): Promise<void> => {
     if (!playback || !deviceId || !accessToken) {
       console.error('Device not ready or no access token');
       return;
@@ -179,9 +180,9 @@ export function useSpotifyPlayer(accessToken: string | null): UseSpotifyPlayerRe
 
     const prepare = async () => {
       // Playing still works if these fail.
-      await transferPlayback(accessToken, deviceId).catch((error) => console.error('Error transferring playback:', error));
+      await transferPlayback(accessToken, deviceId).catch((error: unknown) => { console.error('Error transferring playback:', error); });
       if (shuffle) {
-        await enableShuffle(accessToken, deviceId).catch((error) => console.error('Error enabling shuffle:', error));
+        await enableShuffle(accessToken, deviceId).catch((error: unknown) => { console.error('Error enabling shuffle:', error); });
       }
     };
     await playback.playRemote(durationMs, prepare, () => startPlaylist(accessToken, deviceId, playlistUri));

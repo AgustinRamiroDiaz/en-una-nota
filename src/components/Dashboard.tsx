@@ -12,10 +12,12 @@ import { getUserProfile, searchPlaylists } from '../utils/spotify';
 import { isTabAudioGateSupported } from '../utils/tabAudioGate';
 import type { SpotifyUserProfile, PlaylistSearchResult } from '../types/spotify.d';
 
+const EMPTY_SEARCH: { query: string; results: PlaylistSearchResult[] } = { query: '', results: [] };
+
 function Dashboard(): React.ReactElement {
   const { accessToken, logout } = useAuth();
   const { t, locale, setLocale } = useI18n();
-  const envDefaultDuration = parseInt(process.env.REACT_APP_DEFAULT_PREVIEW_DURATION || '1000', 10);
+  const envDefaultDuration = Number(process.env.REACT_APP_DEFAULT_PREVIEW_DURATION) || 1000;
   
   // Load default preview duration from localStorage or use env variable
   const getInitialDefaultDuration = (): number => {
@@ -26,8 +28,9 @@ function Dashboard(): React.ReactElement {
   const [game, dispatch] = useReducer(gameReducer, undefined, () => newGame(getInitialDefaultDuration()));
   const { revealed, songNumber, durationMs, defaultDurationMs } = game;
   const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState<PlaylistSearchResult[]>([]);
-  const [isSearching, setIsSearching] = useState(false);
+  const [search, setSearch] = useState(EMPTY_SEARCH);
+  const canSearch = searchQuery.trim().length >= 3;
+  const isSearching = canSearch && search.query !== searchQuery;
   const [playlistName, setPlaylistName] = useState<string | null>(null);
   const [userProfile, setUserProfile] = useState<SpotifyUserProfile | null>(null);
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
@@ -61,7 +64,7 @@ function Dashboard(): React.ReactElement {
     if (!accessToken) return;
     getUserProfile(accessToken)
       .then(setUserProfile)
-      .catch((error) => console.error('Error fetching user profile:', error));
+      .catch((error: unknown) => { console.error('Error fetching user profile:', error); });
   }, [accessToken]);
 
   // Close profile menu when clicking outside
@@ -72,7 +75,7 @@ function Dashboard(): React.ReactElement {
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    return () => { document.removeEventListener('mousedown', handleClickOutside); };
   }, []);
 
   // Focus search input when modal opens
@@ -90,7 +93,7 @@ function Dashboard(): React.ReactElement {
       }
     };
     document.addEventListener('keydown', handleEscape);
-    return () => document.removeEventListener('keydown', handleEscape);
+    return () => { document.removeEventListener('keydown', handleEscape); };
   }, []);
 
   // Save default preview duration to localStorage
@@ -135,38 +138,35 @@ function Dashboard(): React.ReactElement {
     }
   };
 
+  const changeSearchQuery = (query: string): void => {
+    setSearchQuery(query);
+    if (query.trim().length < 3) setSearch(EMPTY_SEARCH);
+  };
+
   // Debounced auto-search when typing
   useEffect(() => {
-    // Clear results if query is too short
-    if (!accessToken || searchQuery.trim().length < 3) {
-      setSearchResults([]);
-      setIsSearching(false);
-      return;
-    }
+    if (!accessToken || !canSearch) return;
 
     let isCurrent = true;
-    setIsSearching(true);
-    const debounceTimer = setTimeout(async () => {
-      const results = await searchPlaylists(accessToken, searchQuery).catch((error) => {
+    const runSearch = async () => {
+      const results = await searchPlaylists(accessToken, searchQuery).catch((error: unknown) => {
         console.error('Error searching playlists:', error);
         return [];
       });
-      if (!isCurrent) return;
-      setSearchResults(results);
-      setIsSearching(false);
-    }, 400);
+      if (isCurrent) setSearch({ query: searchQuery, results });
+    };
+    const debounceTimer = setTimeout(() => { void runSearch(); }, 400);
 
     return () => {
       isCurrent = false;
       clearTimeout(debounceTimer);
     };
-  }, [searchQuery, accessToken]);
+  }, [searchQuery, canSearch, accessToken]);
 
   // Handle playlist selection from search results
   const handleSelectPlaylist = async (playlist: PlaylistSearchResult): Promise<void> => {
     setPlaylistName(playlist.name);
-    setSearchResults([]);
-    setSearchQuery('');
+    changeSearchQuery('');
     setIsSearchModalOpen(false);
     await playPlaylist(playlist.uri, defaultDurationMs);
   };
@@ -179,11 +179,11 @@ function Dashboard(): React.ReactElement {
     <div className="dashboard">
       {/* Search Modal */}
       {isSearchModalOpen && (
-        <div className="search-overlay" onClick={() => setIsSearchModalOpen(false)}>
+        <div className="search-overlay" onClick={() => { setIsSearchModalOpen(false); }}>
           <div
             className="search-modal nb-card"
             ref={searchModalRef}
-            onClick={(e) => e.stopPropagation()}
+            onClick={(e) => { e.stopPropagation(); }}
             role="dialog"
             aria-modal="true"
             aria-labelledby="search-modal-title"
@@ -191,8 +191,9 @@ function Dashboard(): React.ReactElement {
             <div className="search-modal-header">
               <h2 id="search-modal-title">{t('searchPlaylist')}</h2>
               <button
+                type="button"
                 className="nb-icon"
-                onClick={() => setIsSearchModalOpen(false)}
+                onClick={() => { setIsSearchModalOpen(false); }}
                 aria-label={t('close')}
               >
                 <CloseIcon />
@@ -204,7 +205,7 @@ function Dashboard(): React.ReactElement {
                 ref={searchInputRef}
                 type="text"
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                onChange={(e) => { changeSearchQuery(e.target.value); }}
                 placeholder={t('searchPlaceholder')}
                 className="search-input"
               />
@@ -215,12 +216,13 @@ function Dashboard(): React.ReactElement {
               <p className="search-hint">{t('searchHint')}</p>
             )}
 
-            {searchResults.length > 0 && (
+            {search.results.length > 0 && (
               <div className="search-results">
-                {searchResults.map((playlist) => (
+                {search.results.map((playlist) => (
                   <button
+                    type="button"
                     key={playlist.id}
-                    onClick={() => handleSelectPlaylist(playlist)}
+                    onClick={() => { void handleSelectPlaylist(playlist); }}
                     className="search-result"
                   >
                     {playlist.image ? (
@@ -260,8 +262,9 @@ function Dashboard(): React.ReactElement {
         <div className="topbar-actions">
           {isReady && (
             <button
+              type="button"
               className="nb-icon"
-              onClick={() => setIsSearchModalOpen(true)}
+              onClick={() => { setIsSearchModalOpen(true); }}
               aria-label={t('searchPlaylist')}
             >
               <SearchIcon />
@@ -270,20 +273,21 @@ function Dashboard(): React.ReactElement {
 
           <div className="profile-menu" ref={profileMenuRef}>
             <button
+              type="button"
               className="nb-icon nb-icon--yellow profile-button"
-              onClick={() => setIsProfileMenuOpen(!isProfileMenuOpen)}
+              onClick={() => { setIsProfileMenuOpen(!isProfileMenuOpen); }}
               aria-label="User menu"
               aria-expanded={isProfileMenuOpen}
             >
               {userProfile?.images?.[0]?.url ? (
                 <img
                   src={userProfile.images[0].url}
-                  alt={userProfile.display_name || 'User'}
+                  alt={userProfile.display_name ?? 'User'}
                   className="profile-avatar"
                 />
               ) : (
                 <span className="profile-initial">
-                  {userProfile?.display_name?.[0]?.toUpperCase() || '?'}
+                  {userProfile?.display_name?.[0]?.toUpperCase() ?? '?'}
                 </span>
               )}
             </button>
@@ -297,21 +301,23 @@ function Dashboard(): React.ReactElement {
                 )}
                 <div className="lang-switch" role="group" aria-label="Language">
                   <button
+                    type="button"
                     className={`lang-btn ${locale === 'es' ? 'active' : ''}`}
-                    onClick={() => setLocale('es')}
+                    onClick={() => { setLocale('es'); }}
                     aria-pressed={locale === 'es'}
                   >
                     ES
                   </button>
                   <button
+                    type="button"
                     className={`lang-btn ${locale === 'en' ? 'active' : ''}`}
-                    onClick={() => setLocale('en')}
+                    onClick={() => { setLocale('en'); }}
                     aria-pressed={locale === 'en'}
                   >
                     EN
                   </button>
                 </div>
-                <button className="nb-btn logout-button" onClick={logout}>
+                <button type="button" className="nb-btn logout-button" onClick={logout}>
                   {t('logout')}
                 </button>
               </div>
@@ -333,8 +339,9 @@ function Dashboard(): React.ReactElement {
             {t(exactTimingFailed ? 'exactTimingFailed' : 'exactTimingHint')}
           </p>
           <button
+            type="button"
             className={`nb-btn ${isExactTiming ? 'nb-btn--green' : ''}`}
-            onClick={handleExactTiming}
+            onClick={() => { void handleExactTiming(); }}
             aria-pressed={isExactTiming}
           >
             {t('exactTiming')}
@@ -352,7 +359,7 @@ function Dashboard(): React.ReactElement {
         <section className="empty-card nb-card">
           <h2>{t('emptyTitle')}</h2>
           <p>{t('emptyBody')}</p>
-          <button className="nb-btn nb-btn--yellow" onClick={() => setIsSearchModalOpen(true)}>
+          <button type="button" className="nb-btn nb-btn--yellow" onClick={() => { setIsSearchModalOpen(true); }}>
             <SearchIcon />
             {t('searchPlaylist')}
           </button>
@@ -368,8 +375,9 @@ function Dashboard(): React.ReactElement {
           </div>
 
           <button
+            type="button"
             className={`cover ${revealed.album ? 'is-shown' : 'is-hidden'}`}
-            onClick={() => dispatch({ type: 'revealed', part: 'album' })}
+            onClick={() => { dispatch({ type: 'revealed', part: 'album' }); }}
             disabled={revealed.album}
             aria-label={revealed.album ? currentTrack.album.name : `${t('reveal')} ${t('album')}`}
           >
@@ -387,8 +395,9 @@ function Dashboard(): React.ReactElement {
 
           <div className="answers">
             <button
+              type="button"
               className={`answer ${revealed.title ? 'is-shown' : 'is-hidden'}`}
-              onClick={() => dispatch({ type: 'revealed', part: 'title' })}
+              onClick={() => { dispatch({ type: 'revealed', part: 'title' }); }}
               disabled={revealed.title}
             >
               <span className="answer-key">{t('song')}</span>
@@ -397,8 +406,9 @@ function Dashboard(): React.ReactElement {
               </span>
             </button>
             <button
+              type="button"
               className={`answer ${revealed.artist ? 'is-shown' : 'is-hidden'}`}
-              onClick={() => dispatch({ type: 'revealed', part: 'artist' })}
+              onClick={() => { dispatch({ type: 'revealed', part: 'artist' }); }}
               disabled={revealed.artist}
             >
               <span className="answer-key">{t('artist')}</span>
@@ -417,7 +427,7 @@ function Dashboard(): React.ReactElement {
               min="0"
               max={duration || 100}
               value={position}
-              onChange={(e) => seek(Number(e.target.value))}
+              onChange={(e) => { seek(Number(e.target.value)); }}
               className="nb-range nb-range--thin"
               style={rangeFill(position, 0, duration || 100)}
               aria-label="Seek"
@@ -445,13 +455,14 @@ function Dashboard(): React.ReactElement {
                 max="5000"
                 step="100"
                 value={durationMs}
-                onChange={(e) => dispatch({ type: 'durationSet', durationMs: Number(e.target.value) })}
+                onChange={(e) => { dispatch({ type: 'durationSet', durationMs: Number(e.target.value) }); }}
                 className="nb-range"
                 style={rangeFill(durationMs, 100, 5000)}
               />
               <button
+                type="button"
                 className={`nb-icon nb-icon--small ${showDefaultDuration ? 'nb-icon--yellow' : ''}`}
-                onClick={() => setShowDefaultDuration(!showDefaultDuration)}
+                onClick={() => { setShowDefaultDuration(!showDefaultDuration); }}
                 aria-label={t('defaultSettings')}
                 aria-expanded={showDefaultDuration}
               >
@@ -474,7 +485,7 @@ function Dashboard(): React.ReactElement {
                   max="5000"
                   step="100"
                   value={defaultDurationMs}
-                  onChange={(e) => dispatch({ type: 'defaultDurationSet', durationMs: Number(e.target.value) })}
+                  onChange={(e) => { dispatch({ type: 'defaultDurationSet', durationMs: Number(e.target.value) }); }}
                   className="nb-range"
                   style={rangeFill(defaultDurationMs, 100, 5000)}
                 />
@@ -485,6 +496,7 @@ function Dashboard(): React.ReactElement {
           <div className="retry" role="group" aria-label={t('retry')}>
             {[0, 20, 50, 100].map((percent) => (
               <button
+                type="button"
                 key={percent}
                 className={`nb-btn ${percent === 0 ? 'nb-btn--green' : ''}`}
                 onClick={() => {
@@ -500,6 +512,7 @@ function Dashboard(): React.ReactElement {
 
           <div className="transport">
             <button
+              type="button"
               onClick={handleRevealAll}
               className="nb-btn"
               disabled={isFullyRevealed(game)}
@@ -507,6 +520,7 @@ function Dashboard(): React.ReactElement {
               {t('revealAll')}
             </button>
             <button
+              type="button"
               onClick={togglePlay}
               className="nb-btn nb-btn--yellow play-button"
               aria-label={isPaused ? t('play') : t('pause')}
@@ -514,7 +528,8 @@ function Dashboard(): React.ReactElement {
               {isPaused ? <PlayIcon /> : <PauseIcon />}
             </button>
             <button
-              onClick={() => playNextAndPause(defaultDurationMs)}
+              type="button"
+              onClick={() => { playNextAndPause(defaultDurationMs); }}
               className="nb-btn nb-btn--blue"
             >
               {t('next')}

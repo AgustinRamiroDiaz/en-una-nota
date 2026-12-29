@@ -54,7 +54,7 @@ async function mockSpotify(context: BrowserContext) {
   return { verifier: () => receivedVerifier };
 }
 
-test.beforeEach(async ({ page }) => {
+test.beforeEach(({ page }) => {
   page.on('dialog', (dialog) => {
     throw new Error(`Unexpected dialog: ${dialog.message()}`);
   });

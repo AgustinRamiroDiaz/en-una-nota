@@ -130,7 +130,7 @@ export class SnippetController {
     if (decision.kind === 'hold') return;
 
     this.target.started = true;
-    this.stopTimer = setTimeout(() => this.stop(player, true), decision.delayMs);
+    this.stopTimer = setTimeout(() => { this.stop(player, true); }, decision.delayMs);
     logSnippet('schedule', { delayMs: decision.delayMs, stopAt: this.target.stopAt, offset: this.offset });
   }
 
@@ -146,7 +146,7 @@ export class SnippetController {
     this.pendingCalibration = calibrate ? this.target.stopAt : null;
     this.target = null;
     this.clearTimers();
-    player.pause();
+    void player.pause();
   }
 
   private clearTimers(): void {

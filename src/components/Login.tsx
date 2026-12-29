@@ -15,12 +15,12 @@ function Login(): React.ReactElement {
     <div className="login">
       <div className="login-card nb-card">
         <h1 className="login-title" aria-label={t('appName')}>
-          {t('appName').split(' ').map((word, i) => (
-            <span key={i} className="login-word" aria-hidden="true">{word}</span>
+          {t('appName').split(' ').map((word) => (
+            <span key={word} className="login-word" aria-hidden="true">{word}</span>
           ))}
         </h1>
         <p className="login-tagline">{t('welcome')}</p>
-        <button className="nb-btn nb-btn--yellow login-button" onClick={login}>
+        <button type="button" className="nb-btn nb-btn--yellow login-button" onClick={() => { void login(); }}>
           {t('login')}
         </button>
         <p className="login-note">{t('premiumNote')}</p>

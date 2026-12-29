@@ -27,9 +27,9 @@ export interface TokenResponse {
  */
 export function getAuthorizationUrl(codeChallenge: string): string {
   const params = new URLSearchParams({
-    client_id: process.env.REACT_APP_SPOTIFY_CLIENT_ID || '',
+    client_id: process.env.REACT_APP_SPOTIFY_CLIENT_ID ?? '',
     response_type: 'code',
-    redirect_uri: process.env.REACT_APP_REDIRECT_URI || '',
+    redirect_uri: process.env.REACT_APP_REDIRECT_URI ?? '',
     scope: REQUIRED_SCOPES,
     code_challenge_method: 'S256',
     code_challenge: codeChallenge,
@@ -48,8 +48,8 @@ export async function exchangeCodeForToken(code: string, codeVerifier: string): 
   const params = new URLSearchParams({
     grant_type: 'authorization_code',
     code: code,
-    redirect_uri: process.env.REACT_APP_REDIRECT_URI || '',
-    client_id: process.env.REACT_APP_SPOTIFY_CLIENT_ID || '',
+    redirect_uri: process.env.REACT_APP_REDIRECT_URI ?? '',
+    client_id: process.env.REACT_APP_SPOTIFY_CLIENT_ID ?? '',
     code_verifier: codeVerifier,
   });
 
@@ -62,11 +62,11 @@ export async function exchangeCodeForToken(code: string, codeVerifier: string): 
   });
 
   if (!response.ok) {
-    const errorData = await response.json();
-    throw new Error(`Token exchange failed: ${errorData.error_description || errorData.error}`);
+    const errorData = (await response.json()) as { error: string; error_description?: string };
+    throw new Error(`Token exchange failed: ${errorData.error_description ?? errorData.error}`);
   }
 
-  return await response.json();
+  return (await response.json()) as TokenResponse;
 }
 
 const PLAYER_REQUEST_RETRIES = 2;
@@ -100,7 +100,7 @@ function apiRequest(accessToken: string, path: string, init: RequestInit = {}): 
 export async function getUserProfile(accessToken: string): Promise<SpotifyUserProfile> {
   const response = await apiRequest(accessToken, '/me');
   if (!response.ok) throw new Error(`Profile request failed: ${response.status}`);
-  return response.json();
+  return (await response.json()) as SpotifyUserProfile;
 }
 
 interface PlaylistItem {
@@ -116,16 +116,16 @@ export async function searchPlaylists(accessToken: string, query: string): Promi
   const response = await apiRequest(accessToken, `/search?q=${encodeURIComponent(query)}&type=playlist&limit=10`);
   if (!response.ok) throw new Error(`Search failed: ${response.status}`);
 
-  const data: { playlists: { items: (PlaylistItem | null)[] } } = await response.json();
+  const data = (await response.json()) as { playlists: { items: (PlaylistItem | null)[] } };
   return data.playlists.items
     .filter((playlist): playlist is PlaylistItem => playlist !== null)
     .map((playlist) => ({
       uri: playlist.uri,
       id: playlist.id,
       name: playlist.name,
-      owner: playlist.owner?.display_name || 'Unknown',
-      image: playlist.images?.[0]?.url || '',
-      trackCount: playlist.tracks?.total || 0,
+      owner: playlist.owner?.display_name ?? 'Unknown',
+      image: playlist.images?.[0]?.url ?? '',
+      trackCount: playlist.tracks?.total ?? 0,
     }));
 }
 

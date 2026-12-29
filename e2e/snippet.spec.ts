@@ -79,7 +79,7 @@ test('a longer retry applies at once and does not carry over to the next song or
   await pickPlaylist(page);
   const stretches = await fake.waitForStretches(5);
 
-  [1000, 2000, 1000, 2000, 1000].forEach((ms, i) => expectSnippet(stretches[i], ms));
+  [1000, 2000, 1000, 2000, 1000].forEach((ms, i) => { expectSnippet(stretches[i], ms); });
 });
 
 test('replay while playing past the target restarts the snippet from the beginning', async ({ page }) => {
@@ -158,12 +158,12 @@ test('the play button does what its label says right as the snippet ends', async
     () =>
       new Promise<string | null>((resolve) => {
         const poll = setInterval(() => {
-          const { audible } = (window as any).__fakeSpotify;
+          const { audible } = window.__fakeSpotify;
           if (audible.length === 0) return;
           clearInterval(poll);
-          const button = document.querySelector<HTMLElement>('.play-button')!;
-          resolve(button.getAttribute('aria-label'));
-          button.click();
+          const button = document.querySelector<HTMLElement>('.play-button');
+          resolve(button?.getAttribute('aria-label') ?? null);
+          button?.click();
         }, 2);
       })
   );
@@ -176,7 +176,7 @@ test('the play button does what its label says right as the snippet ends', async
 test('next pressed while the previous snippet is being paused still plays the new song', async ({ page }) => {
   const fake = await setupFakeSpotify(page, { previewMs: 500, sdk: { pauseMs: [250, 250] } });
   await startPlaylist(page);
-  await page.waitForFunction(() => (window as any).__fakeSpotify.commands.some((c: any) => c.name === 'pause'));
+  await page.waitForFunction(() => window.__fakeSpotify.commands.some((c) => c.name === 'pause'));
   await page.getByRole('button', { name: 'Next' }).click();
 
   const [first, second] = await fake.waitForStretches(2, 5000);
@@ -193,7 +193,7 @@ test('pausing from another device updates the play button', async ({ page }) => 
   await expect.poll(() => fake.isPlaying()).toBe(true);
   await page.waitForTimeout(1500);
 
-  await page.evaluate(() => new (window as any).Spotify.Player({ getOAuthToken: () => {} }).pause());
+  await page.evaluate(() => window.Spotify && new window.Spotify.Player({ name: 'phone', getOAuthToken: () => undefined }).pause());
   await expect(playButton(page)).toHaveAccessibleName('Play');
 });
 
@@ -208,7 +208,7 @@ test('the search closes as soon as a playlist is picked', async ({ page }) => {
 test('a slow search does not replace newer results or fill a cleared search', async ({ page }) => {
   await setupFakeSpotify(page);
   await page.route('https://api.spotify.com/v1/search**', async (route) => {
-    const query = new URL(route.request().url()).searchParams.get('q')!;
+    const query = new URL(route.request().url()).searchParams.get('q') ?? '';
     if (query === 'slow') await new Promise((resolve) => setTimeout(resolve, 1500));
     await route.fulfill({
       headers: { 'Access-Control-Allow-Origin': '*' },

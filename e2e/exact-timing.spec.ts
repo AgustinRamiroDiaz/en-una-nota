@@ -20,8 +20,10 @@ interface Heard {
 async function recordSpeakers(page: Page) {
   await page.addInitScript(() => {
     const samples: number[] = [];
-    (window as any).__speakers = samples;
-    (window as any).documentPictureInPicture?.addEventListener('enter', ({ window: pip }: any) => {
+    window.__speakers = samples;
+    window.documentPictureInPicture?.addEventListener('enter', () => {
+      const pip = window.documentPictureInPicture?.window;
+      if (!pip) return;
       const recorder = `registerProcessor('recorder', class extends AudioWorkletProcessor {
         process([input]) { if (input[0]) this.port.postMessage(input[0].slice()); return true; }
       })`;
@@ -30,23 +32,23 @@ async function recordSpeakers(page: Page) {
         await addModule.call(this, URL.createObjectURL(new Blob([recorder], { type: 'text/javascript' })));
         return addModule.call(this, url);
       };
-      const connect = pip.AudioNode.prototype.connect;
-      pip.AudioNode.prototype.connect = function (target: any, ...rest: any[]) {
-        if (target === this.context.destination) {
+      const connect = pip.AudioNode.prototype.connect as (this: AudioNode, ...args: unknown[]) => AudioNode;
+      pip.AudioNode.prototype.connect = function (this: AudioNode, ...args: unknown[]) {
+        if (args[0] === this.context.destination) {
           const tap = new pip.AudioWorkletNode(this.context, 'recorder');
-          tap.port.onmessage = ({ data }: any) => samples.push(...data);
+          tap.port.onmessage = ({ data }: MessageEvent<Float32Array>) => { samples.push(...data); };
           connect.call(this, tap);
-          (window as any).__speakerRate = this.context.sampleRate;
+          window.__speakerRate = this.context.sampleRate;
         }
-        return connect.call(this, target, ...rest);
+        return connect.apply(this, args);
       };
     });
   });
 
   return (): Promise<Heard[]> =>
     page.evaluate(() => {
-      const samples: number[] = (window as any).__speakers;
-      const rate: number = (window as any).__speakerRate;
+      const samples = window.__speakers;
+      const rate = window.__speakerRate;
       const gap = rate * 0.02;
       const heard: { ms: number; hz: number }[] = [];
       let start = -1;
@@ -137,9 +139,9 @@ test('presses that follow next quickly do not undo it', async ({ page }) => {
   await page.waitForTimeout(500);
 
   await page.evaluate(() => {
-    const next = document.querySelector<HTMLElement>('.transport .nb-btn--blue')!;
-    next.click();
-    next.click();
+    const next = document.querySelector<HTMLElement>('.transport .nb-btn--blue');
+    next?.click();
+    next?.click();
   });
   await expect.poll(() => fake.trackIndex()).toBe(2);
   await page.waitForTimeout(2500);
@@ -148,8 +150,8 @@ test('presses that follow next quickly do not undo it', async ({ page }) => {
   expectHeard(heard[1], 500, 3);
 
   await page.evaluate(() => {
-    document.querySelector<HTMLElement>('.transport .nb-btn--blue')!.click();
-    document.querySelector<HTMLElement>('.play-button')!.click();
+    document.querySelector<HTMLElement>('.transport .nb-btn--blue')?.click();
+    document.querySelector<HTMLElement>('.play-button')?.click();
   });
   await expect.poll(() => fake.trackIndex()).toBe(3);
   await page.waitForTimeout(1500);
@@ -163,7 +165,7 @@ test('closing the sound window mid-snippet pauses and falls back to the timer', 
   await pickPlaylist(page);
   await expect.poll(() => fake.isPlaying()).toBe(true);
 
-  await page.evaluate(() => (window as any).documentPictureInPicture.window.close());
+  await page.evaluate(() => window.documentPictureInPicture?.window?.close());
   const [cut] = await fake.waitForStretches(1);
   expect(cut.ms).toBeLessThan(2500);
   await expect(exactTiming(page)).toHaveAttribute('aria-pressed', 'false');
@@ -181,7 +183,7 @@ test('closing the sound window while a snippet is starting still stops the song'
   await fake.waitForStretches(1);
 
   await page.getByRole('button', { name: 'Next' }).click();
-  await page.evaluate(() => (window as any).documentPictureInPicture.window.close());
+  await page.evaluate(() => window.documentPictureInPicture?.window?.close());
   const stretches = await fake.waitForStretches(2);
   expect(stretches[1].trackId).not.toBe(stretches[0].trackId);
   expect(stretches[1].ms).toBeLessThan(1200);
@@ -220,7 +222,7 @@ test('a capture that stays silent is given up on, and the song paused', async ({
 });
 
 test('browsers without exact timing are pointed to Chrome', async ({ page }) => {
-  await page.addInitScript(() => delete (window as any).documentPictureInPicture);
+  await page.addInitScript(() => delete window.documentPictureInPicture);
   await setupFakeSpotify(page);
   await page.goto('/');
 
