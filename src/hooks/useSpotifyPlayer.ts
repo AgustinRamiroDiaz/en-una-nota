@@ -65,14 +65,9 @@ export function useSpotifyPlayer(accessToken: string | null): UseSpotifyPlayerRe
 
         // Transfer playback to this device
         try {
-          const response = await transferPlayback(accessToken, device_id);
-          if (response.ok || response.status === 204) {
-            console.log('Playback transferred to web player');
-          } else {
-            console.log('Transfer playback returned:', response.status, '- this is normal if no previous playback session');
-          }
+          await transferPlayback(accessToken, device_id);
         } catch (error) {
-          console.error('Error transferring playback:', error);
+          console.log('Playback not transferred, normal without a previous session:', error);
         }
       });
 
@@ -182,20 +177,14 @@ export function useSpotifyPlayer(accessToken: string | null): UseSpotifyPlayerRe
       return;
     }
 
-    try {
-      // First, ensure this device is active
-      await transferPlayback(accessToken, deviceId);
-
-      // Enable shuffle if requested
+    const prepare = async () => {
+      // Playing still works if these fail.
+      await transferPlayback(accessToken, deviceId).catch((error) => console.error('Error transferring playback:', error));
       if (shuffle) {
-        await enableShuffle(accessToken, deviceId);
+        await enableShuffle(accessToken, deviceId).catch((error) => console.error('Error enabling shuffle:', error));
       }
-
-      // Then play the playlist
-      await playback.playRemote(durationMs, () => startPlaylist(accessToken, deviceId, playlistUri));
-    } catch (error) {
-      console.error('Error playing playlist:', error);
-    }
+    };
+    await playback.playRemote(durationMs, prepare, () => startPlaylist(accessToken, deviceId, playlistUri));
   }, [deviceId, accessToken, playback]);
 
   return {

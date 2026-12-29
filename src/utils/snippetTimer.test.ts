@@ -8,7 +8,7 @@ function makeState(overrides: Partial<SpotifyPlayerState> & { trackId?: string }
     position: 0,
     duration: 180000,
     track_window: {
-      current_track: { id: trackId, name: '', artists: [], album: { name: '', images: [] } },
+      current_track: { uri: 'spotify:track:a', id: trackId, name: '', artists: [], album: { name: '', images: [] } },
       previous_tracks: [],
       next_tracks: [],
     },

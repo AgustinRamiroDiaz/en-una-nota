@@ -98,7 +98,7 @@ function Dashboard(): React.ReactElement {
     localStorage.setItem('defaultPreviewDuration', defaultDurationMs.toString());
   }, [defaultDurationMs]);
 
-  const songId = currentTrack?.id;
+  const songId = currentTrack?.uri; // local files have no id
   useEffect(() => {
     if (songId) dispatch({ type: 'songStarted', songId });
   }, [songId]);

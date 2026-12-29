@@ -72,8 +72,9 @@ export async function exchangeCodeForToken(code: string, codeVerifier: string): 
 const PLAYER_REQUEST_RETRIES = 2;
 const RETRY_FALLBACK_MS = 1000;
 const RETRY_MAX_MS = 5000;
-// Covers every retry of the play request.
-const PLAY_REQUEST_TIMEOUT_MS = 15000;
+// Covers every retry of the play request. Shorter than the snippet deadline, so a
+// late start can't play with nothing left to stop it.
+const PLAY_REQUEST_TIMEOUT_MS = 9000;
 
 // The player endpoints answer 429 when rate limited and transient 5xx when the
 // device is briefly unreachable. Retry-After is only readable if Spotify exposes
@@ -129,15 +130,17 @@ export async function searchPlaylists(accessToken: string, query: string): Promi
 }
 
 /** Makes `deviceId` the active device. Can fail when nothing was playing before. */
-export function transferPlayback(accessToken: string, deviceId: string): Promise<Response> {
-  return apiRequest(accessToken, '/me/player', {
+export async function transferPlayback(accessToken: string, deviceId: string): Promise<void> {
+  const response = await apiRequest(accessToken, '/me/player', {
     method: 'PUT',
     body: JSON.stringify({ device_ids: [deviceId], play: false }),
   });
+  if (!response.ok) throw new Error(`Transfer request failed: ${response.status}`);
 }
 
-export function enableShuffle(accessToken: string, deviceId: string): Promise<Response> {
-  return apiRequest(accessToken, `/me/player/shuffle?state=true&device_id=${deviceId}`, { method: 'PUT' });
+export async function enableShuffle(accessToken: string, deviceId: string): Promise<void> {
+  const response = await apiRequest(accessToken, `/me/player/shuffle?state=true&device_id=${deviceId}`, { method: 'PUT' });
+  if (!response.ok) throw new Error(`Shuffle request failed: ${response.status}`);
 }
 
 export async function startPlaylist(accessToken: string, deviceId: string, playlistUri: string): Promise<void> {
