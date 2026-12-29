@@ -60,9 +60,9 @@ export async function openTabAudioGate(message: string, onClosed: () => void): P
     preferCurrentTab: true,
     selfBrowserSurface: 'include',
   } as DisplayMediaStreamOptions);
-  const pipRequest = window.documentPictureInPicture!.requestWindow({ width: 320, height: 120 }).then((pip) => {
+  const pipRequest = window.documentPictureInPicture!.requestWindow({ width: 240, height: 52 }).then((pip) => {
     pip.document.body.textContent = message;
-    pip.document.body.style.cssText = 'margin:0;padding:20px;font:700 16px/1.4 sans-serif;background:#ffd93d;color:#111';
+    pip.document.body.style.cssText = 'margin:0;padding:8px;font:700 12px/1.5 sans-serif;background:#ffd93d;color:#111';
     return pip;
   });
 
